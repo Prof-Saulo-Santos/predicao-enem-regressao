@@ -185,8 +185,8 @@ Todas as etapas do novo repositório `predicao-enem-regressao` devem manter inte
 
 | Etapa | Escopo Resumido | Status | Commit Hash |
 | :---: | :--- | :---: | :---: |
-| **0** | Estrutura base, governança/segurança, cópia `data/raw` (`45G`), `.venv` Python `3.13.9` (`226` deps validadas) e Commit 0 | ✅ Concluída | `—` |
-| **1** | Investigação estrutural & EDA `2020–2023` sem `3`/`4` (`01`, `02`) | ⏳ Pendente | `—` |
+| **0** | Estrutura base, governança/segurança, cópia `data/raw` (`45G`), `.venv` Python `3.13.9` (`226` deps validadas) e Commit 0 | ✅ Concluída | `1abfdcd` |
+| **1** | Investigação estrutural (`01` validado, janela `2020–2023` homologada); **pendente** EDA `02` | 🟡 Em andamento | `—` |
 | **2** | `TP_ENSINO_COD`, ablação inicial & mapeamento semântico (`03`, `04`) | ⏳ Pendente | `—` |
 | **3** | Consolidação Gold `2020–2023` & DVC (`05`) | ⏳ Pendente | `—` |
 | **4** | Treinamento 4 cenários, OOT `2023`, TreeSHAP & Model Card (`06`) | ⏳ Pendente | `—` |
