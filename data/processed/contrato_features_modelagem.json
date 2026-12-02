@@ -1,0 +1,215 @@
+{
+    "nome_contrato": "enem_2023_nucleo_titular_cor_raca_tp_ensino",
+    "versao_contrato": "2.0",
+    "status_contrato": "titular_nb03_com_sensibilidade_para_nb04_05_06",
+    "data_geracao_utc": "2026-12-02T13:57:04Z",
+    "janela_historica_prevista": "2020-2023 (a confirmar formalmente no NB04, com investigação da descontinuidade de 3-EJA)",
+    "populacao_alvo": "TP_ST_CONCLUSAO in {1, 2} (sem treineiros 3 e código 4)",
+    "granularidade": "um_registro_por_candidato",
+    "n_registros_auditados_2023": 212386,
+    "colunas_homologadas": [
+        "NU_INSCRICAO",
+        "RENDA_PER_CAPITA",
+        "Q024",
+        "TP_ANO_CONCLUIU",
+        "TP_LINGUA",
+        "TP_COR_RACA",
+        "Q002",
+        "TP_ENSINO_COD",
+        "TP_ESCOLA",
+        "TP_SEXO",
+        "TARGET_M4"
+    ],
+    "chave_rastreabilidade": {
+        "coluna": "NU_INSCRICAO",
+        "tipo_fisico": "int64",
+        "papel": "identificador_unico_nao_preditor",
+        "regra": "Nunca utilizar NU_INSCRICAO nem NU_ANO como feature de treinamento."
+    },
+    "alvo_modelagem": {
+        "coluna": "TARGET_M4",
+        "tipo_fisico": "float64",
+        "tipo_semantico": "quantitativa_continua",
+        "definicao": "Média aritmética simples das quatro notas objetivas da TRI: CN, CH, LC e MT (sem Redação).",
+        "limites_validos": [
+            0.0,
+            1000.0
+        ]
+    },
+    "features_ordenadas": [
+        "RENDA_PER_CAPITA",
+        "Q024",
+        "TP_ANO_CONCLUIU",
+        "TP_LINGUA",
+        "TP_COR_RACA",
+        "Q002",
+        "TP_ENSINO_COD"
+    ],
+    "features_sensibilidade": [
+        "TP_ESCOLA",
+        "TP_SEXO"
+    ],
+    "cenarios_experimentais": {
+        "cenario_1_baseline_matriz_v1_6": [
+            "RENDA_PER_CAPITA",
+            "Q024",
+            "TP_ANO_CONCLUIU",
+            "TP_LINGUA",
+            "TP_SEXO",
+            "Q002"
+        ],
+        "cenario_2_base_cor_raca_6": [
+            "RENDA_PER_CAPITA",
+            "Q024",
+            "TP_ANO_CONCLUIU",
+            "TP_LINGUA",
+            "TP_COR_RACA",
+            "Q002"
+        ],
+        "cenario_3_troca_q002_tp_ensino_6": [
+            "RENDA_PER_CAPITA",
+            "Q024",
+            "TP_ANO_CONCLUIU",
+            "TP_LINGUA",
+            "TP_COR_RACA",
+            "TP_ENSINO_COD"
+        ],
+        "cenario_4_nucleo_titular_2a_7": [
+            "RENDA_PER_CAPITA",
+            "Q024",
+            "TP_ANO_CONCLUIU",
+            "TP_LINGUA",
+            "TP_COR_RACA",
+            "Q002",
+            "TP_ENSINO_COD"
+        ],
+        "cenario_5_sensibilidade_tp_escola_8": [
+            "RENDA_PER_CAPITA",
+            "Q024",
+            "TP_ANO_CONCLUIU",
+            "TP_LINGUA",
+            "TP_COR_RACA",
+            "Q002",
+            "TP_ENSINO_COD",
+            "TP_ESCOLA"
+        ],
+        "cenario_6_sensibilidade_completa_9": [
+            "RENDA_PER_CAPITA",
+            "Q024",
+            "TP_ANO_CONCLUIU",
+            "TP_LINGUA",
+            "TP_COR_RACA",
+            "Q002",
+            "TP_ENSINO_COD",
+            "TP_ESCOLA",
+            "TP_SEXO"
+        ]
+    },
+    "especificacao_features": {
+        "RENDA_PER_CAPITA": {
+            "papel_contrato": "titular",
+            "tipo_fisico": "float64",
+            "tipo_semantico": "quantitativa_continua",
+            "tratamento_modelo": "numerica_continua",
+            "unidade_nb03_2023": "reais_2023 (SM_2023 = R$ 1.320,00)",
+            "unidade_nb05_historico": "salarios_minimos_deflacionados (2020-2023)",
+            "descricao": "Renda mensal familiar estimada dividida pelo número de moradores (Q006 / Q005)."
+        },
+        "Q024": {
+            "papel_contrato": "titular",
+            "tipo_fisico": "float64",
+            "tipo_semantico": "categorica_ordinal",
+            "tratamento_modelo": "ordinal_numerica (0..4)",
+            "descricao": "Posse de computador no domicílio (A=0 .. E=4)."
+        },
+        "TP_ANO_CONCLUIU": {
+            "papel_contrato": "titular",
+            "tipo_fisico": "int64",
+            "tipo_semantico": "categorica_codificada",
+            "tratamento_modelo": "ordinal_codificada (0=Não informado/Concluinte, 1..17=anos)",
+            "descricao": "Código relativo ao ano de conclusão do Ensino Médio no ENEM."
+        },
+        "TP_LINGUA": {
+            "papel_contrato": "titular",
+            "tipo_fisico": "int64",
+            "tipo_semantico": "categorica_nominal",
+            "tratamento_modelo": "nominal_estrita (category / enable_categorical=True ou OHE)",
+            "codigos_validos": {
+                "0": "Inglês",
+                "1": "Espanhol"
+            },
+            "descricao": "Língua estrangeira escolhida pelo candidato."
+        },
+        "TP_COR_RACA": {
+            "papel_contrato": "titular",
+            "tipo_fisico": "int64",
+            "tipo_semantico": "categorica_nominal",
+            "tratamento_modelo": "nominal_estrita (category / enable_categorical=True ou OHE — NUNCA ordinal)",
+            "codigos_validos": {
+                "0": "Não declarado",
+                "1": "Branca",
+                "2": "Preta",
+                "3": "Parda",
+                "4": "Amarela",
+                "5": "Indígena",
+                "6": "Não dispõe da informação (raro na janela 2020-2023)"
+            },
+            "justificativa_nb03": "Substitui TP_SEXO no núcleo titular após ganho consistente (+0.53 p.p. de R² em 5/5 folds) e comprovação de ausência de multicolinearidade com renda (VIF <= 1.28, η² = 0.0616).",
+            "descricao": "Cor/raça autodeclarada no cadastro do candidato."
+        },
+        "Q002": {
+            "papel_contrato": "titular",
+            "tipo_fisico": "float64",
+            "tipo_semantico": "categorica_ordinal",
+            "tratamento_modelo": "ordinal_numerica (0..7)",
+            "justificativa_nb03": "Mantida após provar sinal independente além da renda (VIF=1.24, r²=9.57%, +1.56 p.p. incremental em TARGET_M4; remoção derruba R² em 1.02 p.p.).",
+            "descricao": "Escolaridade da mãe ou mulher responsável (A=0 .. H=7)."
+        },
+        "TP_ENSINO_COD": {
+            "papel_contrato": "titular",
+            "tipo_fisico": "int8",
+            "tipo_semantico": "categorica_nominal",
+            "tratamento_modelo": "nominal_estrita (category / enable_categorical=True ou OHE — NUNCA ordinal)",
+            "codigos_validos": {
+                "-9": "Já Concluiu — Não Aplicável (TP_ST_CONCLUSAO = 1)",
+                "0": "Concluinte — Modalidade Não Informada / Não Respondeu (TP_ST_CONCLUSAO = 2, TP_ENSINO = NaN)",
+                "1": "Concluinte — Ensino Regular (TP_ST_CONCLUSAO = 2, TP_ENSINO = 1)",
+                "2": "Concluinte — Educação Especial - Modalidade Substitutiva (TP_ST_CONCLUSAO = 2, TP_ENSINO = 2)"
+            },
+            "nota_historica_nb04": "Em 2023 só constam 1, 2 e NaN. A categoria histórica 3-EJA (suprimida pós-2019) será auditada e formalmente refutada na janela 2020-2023 no Notebook 04.",
+            "descricao": "Modalidade de ensino desambiguada ('chave de ouro' do estudo de equidade)."
+        },
+        "TP_ESCOLA": {
+            "papel_contrato": "sensibilidade_ablation",
+            "tipo_fisico": "int64",
+            "tipo_semantico": "categorica_nominal",
+            "tratamento_modelo": "nominal_estrita (category / enable_categorical=True ou OHE)",
+            "codigos_validos": {
+                "1": "Não Respondeu (Egresso)",
+                "2": "Pública",
+                "3": "Privada"
+            },
+            "descricao": "Rede de ensino do Ensino Médio (mantida para análise de sensibilidade e auditoria TreeSHAP no NB06)."
+        },
+        "TP_SEXO": {
+            "papel_contrato": "sensibilidade_comparativa",
+            "tipo_fisico": "float64",
+            "tipo_semantico": "categorica_nominal",
+            "tratamento_modelo": "nominal_estrita (category / enable_categorical=True ou OHE)",
+            "codigos_origem": [
+                "F",
+                "M"
+            ],
+            "descricao": "Sexo informado no cadastro (substituída por TP_COR_RACA no núcleo titular; mantida apenas para comparação histórica contra o baseline v1 no NB06)."
+        }
+    },
+    "regras_processamento": [
+        "Filtrar estritamente TP_ST_CONCLUSAO in {1, 2} desde a extração em chunks.",
+        "Derivar TP_ENSINO_COD in {-9, 0, 1, 2} (Opção 1A), separando egressos (-9) de concluintes sem resposta (0).",
+        "Substituir TP_SEXO por TP_COR_RACA no núcleo titular (7 features) mantendo TP_ESCOLA e TP_SEXO apenas para cenários de ablação (Opção 2A).",
+        "Tratar TP_ENSINO_COD, TP_COR_RACA, TP_LINGUA, TP_ESCOLA e TP_SEXO estritamente como categóricas NOMINAIS.",
+        "Converter RENDA_PER_CAPITA para múltiplos de Salário Mínimo deflacionados na consolidação 2020-2023 (NB05).",
+        "Nunca incluir NU_INSCRICAO ou NU_ANO na matriz X."
+    ],
+    "nota_processamento": "Contrato v2.0 (Opções 1A + 2A) validado em 212.386 candidatos do ENEM 2023: núcleo titular de 7 features (TP_COR_RACA no lugar de TP_SEXO + TP_ENSINO_COD) com extensões de sensibilidade preservadas para varredura histórica (NB04), consolidação censitária (NB05) e benchmarking final / TreeSHAP (NB06)."
+}
