@@ -1,0 +1,394 @@
+{
+  "nome_contrato": "enem_homologado_2020_2023_consolidado",
+  "versao_contrato": "2.0",
+  "data_geracao_utc": "2026-12-02T17:36:23Z",
+  "decisoes_metodologicas_etapa3": {
+    "opcao_q024": "1A — Escala completa 0..4 (A=0 .. E=4) preservada em 2020-2023",
+    "opcao_tp_ano_concluiu": "2A — Teto estacionário em 14 anos (0..14) para impedir leakage temporal de NU_ANO via códigos 15..17",
+    "opcao_residuais_equidade": "3A — TP_ESCOLA estrito {1, 2, 3} com expurgo de 4=Exterior residual e TP_COR_RACA oficial {0..6}"
+  },
+  "insumos_governanca": {
+    "contrato_features": "data/processed/contrato_features_modelagem.json",
+    "versao_contrato_features": "2.0",
+    "schema_mapping": "data/processed/schema_mapping_historico.json",
+    "versao_schema_mapping": "4.0 (Contrato v2.0 - 19 variáveis canônicas, auditoria longitudinal TP_ENSINO/3-EJA, TP_COR_RACA e TP_ESCOLA)"
+  },
+  "artefato_parquet": {
+    "caminho_relativo": "data/processed/enem_2020_2023_consolidado.parquet",
+    "compressao": "snappy",
+    "tamanho_disco_mb": 41.49,
+    "consumo_ram_dataframe_mb": 139.9,
+    "bytes_por_registro_ram": 18,
+    "sha256": "5664754ffbcb7de45ae9dd52e80aaedc57a0253ac51098693bb3dbf2b6c18fe3",
+    "n_registros_totais": 8149570,
+    "n_colunas": 11,
+    "anos_incluidos": [
+      2020,
+      2021,
+      2022,
+      2023
+    ],
+    "codigos_eja_ou_4_detectados": 0
+  },
+  "definicao_papel_colunas": {
+    "coluna_particao_temporal": {
+      "nome": "NU_ANO",
+      "dtype": "int16",
+      "regra": "Utilizar exclusivamente para split estratificado/OOT e auditoria por edição. NUNCA incluir em X."
+    },
+    "features_titulares_ordenadas": [
+      "RENDA_PER_CAPITA",
+      "Q024",
+      "TP_ANO_CONCLUIU",
+      "TP_LINGUA",
+      "TP_COR_RACA",
+      "Q002",
+      "TP_ENSINO_COD"
+    ],
+    "features_sensibilidade": [
+      "TP_ESCOLA",
+      "TP_SEXO"
+    ],
+    "features_ordenadas": [
+      "RENDA_PER_CAPITA",
+      "Q024",
+      "TP_ANO_CONCLUIU",
+      "TP_LINGUA",
+      "TP_COR_RACA",
+      "Q002",
+      "TP_ENSINO_COD",
+      "TP_ESCOLA",
+      "TP_SEXO"
+    ],
+    "features_nominais": [
+      "TP_LINGUA",
+      "TP_COR_RACA",
+      "TP_ENSINO_COD",
+      "TP_ESCOLA",
+      "TP_SEXO"
+    ],
+    "cenarios_experimentais": {
+      "cenario_1_baseline_matriz_v1_6": [
+        "RENDA_PER_CAPITA",
+        "Q024",
+        "TP_ANO_CONCLUIU",
+        "TP_LINGUA",
+        "TP_SEXO",
+        "Q002"
+      ],
+      "cenario_2_base_cor_raca_6": [
+        "RENDA_PER_CAPITA",
+        "Q024",
+        "TP_ANO_CONCLUIU",
+        "TP_LINGUA",
+        "TP_COR_RACA",
+        "Q002"
+      ],
+      "cenario_3_troca_q002_tp_ensino_6": [
+        "RENDA_PER_CAPITA",
+        "Q024",
+        "TP_ANO_CONCLUIU",
+        "TP_LINGUA",
+        "TP_COR_RACA",
+        "TP_ENSINO_COD"
+      ],
+      "cenario_4_nucleo_titular_2a_7": [
+        "RENDA_PER_CAPITA",
+        "Q024",
+        "TP_ANO_CONCLUIU",
+        "TP_LINGUA",
+        "TP_COR_RACA",
+        "Q002",
+        "TP_ENSINO_COD"
+      ],
+      "cenario_5_sensibilidade_tp_escola_8": [
+        "RENDA_PER_CAPITA",
+        "Q024",
+        "TP_ANO_CONCLUIU",
+        "TP_LINGUA",
+        "TP_COR_RACA",
+        "Q002",
+        "TP_ENSINO_COD",
+        "TP_ESCOLA"
+      ],
+      "cenario_6_sensibilidade_completa_9": [
+        "RENDA_PER_CAPITA",
+        "Q024",
+        "TP_ANO_CONCLUIU",
+        "TP_LINGUA",
+        "TP_COR_RACA",
+        "Q002",
+        "TP_ENSINO_COD",
+        "TP_ESCOLA",
+        "TP_SEXO"
+      ]
+    },
+    "alvo_modelagem": {
+      "nome": "TARGET_M4",
+      "dtype": "float32",
+      "formula": "(NU_NOTA_CN + NU_NOTA_CH + NU_NOTA_LC + NU_NOTA_MT) / 4.0",
+      "limites_validos": [
+        0.0,
+        1000.0
+      ],
+      "media_global_janela": 517.2091,
+      "desvio_padrao_global_janela": 79.7629
+    }
+  },
+  "regras_harmonizacao_e_inferencia": {
+    "RENDA_PER_CAPITA": {
+      "dtype": "float32",
+      "unidade": "salarios_minimos_por_morador",
+      "formula": "MAPA_Q006_SALARIOS_MINIMOS[Q006] / Q005",
+      "mapa_q006_salarios_minimos": {
+        "A": 0.0,
+        "B": 0.5,
+        "C": 1.25,
+        "D": 1.75,
+        "E": 2.25,
+        "F": 2.75,
+        "G": 3.5,
+        "H": 4.5,
+        "I": 5.5,
+        "J": 6.5,
+        "K": 7.5,
+        "L": 8.5,
+        "M": 9.5,
+        "N": 11.0,
+        "O": 13.5,
+        "P": 17.5,
+        "Q": 22.5
+      },
+      "dominio_moradores_q005": [
+        1,
+        20
+      ]
+    },
+    "Q024": {
+      "dtype": "int8",
+      "tipo_semantico": "categorica_ordinal",
+      "significado": {
+        "0": "Nenhum",
+        "1": "1 computador",
+        "2": "2 computadores",
+        "3": "3 computadores",
+        "4": "4 ou mais computadores"
+      },
+      "mapa_2020_2023": {
+        "A": 0,
+        "B": 1,
+        "C": 2,
+        "D": 3,
+        "E": 4
+      }
+    },
+    "TP_ANO_CONCLUIU": {
+      "dtype": "int8",
+      "tipo_semantico": "categorica_codificada",
+      "significado": "Anos desde a conclusão harmonizados em [0, 14] (0=Não informado/Concluinte, 14=14 ou mais anos).",
+      "teto_harmonizado": 14
+    },
+    "TP_LINGUA": {
+      "dtype": "int8",
+      "tipo_semantico": "categorica_nominal",
+      "significado": {
+        "0": "Inglês",
+        "1": "Espanhol"
+      }
+    },
+    "TP_COR_RACA": {
+      "dtype": "int8",
+      "tipo_semantico": "categorica_nominal",
+      "significado": {
+        "0": "Não declarado",
+        "1": "Branca",
+        "2": "Preta",
+        "3": "Parda",
+        "4": "Amarela",
+        "5": "Indígena",
+        "6": "Não dispõe da informação"
+      }
+    },
+    "Q002": {
+      "dtype": "int8",
+      "tipo_semantico": "categorica_ordinal",
+      "significado": {
+        "0": "Nunca estudou",
+        "1": "EF I inc.",
+        "2": "EF I comp. / EF II inc.",
+        "3": "EF comp. / EM inc.",
+        "4": "EM comp. / Sup. inc.",
+        "5": "Superior comp.",
+        "6": "Pós-graduação",
+        "7": "Não sei"
+      },
+      "mapa_2020_2023": {
+        "A": 0,
+        "B": 1,
+        "C": 2,
+        "D": 3,
+        "E": 4,
+        "F": 5,
+        "G": 6,
+        "H": 7
+      }
+    },
+    "TP_ENSINO_COD": {
+      "dtype": "int8",
+      "tipo_semantico": "categorica_nominal",
+      "significado": {
+        "-9": "Já Concluiu — Não Aplicável (TP_ST_CONCLUSAO = 1)",
+        "0": "Concluinte — Modalidade Não Informada (TP_ST_CONCLUSAO = 2, TP_ENSINO = NaN)",
+        "1": "Concluinte — Ensino Regular (TP_ST_CONCLUSAO = 2, TP_ENSINO = 1)",
+        "2": "Concluinte — Educação Especial (TP_ST_CONCLUSAO = 2, TP_ENSINO = 2)"
+      }
+    },
+    "TP_ESCOLA": {
+      "dtype": "int8",
+      "tipo_semantico": "categorica_nominal",
+      "significado": {
+        "1": "Não Respondeu (Egresso)",
+        "2": "Pública",
+        "3": "Privada"
+      }
+    },
+    "TP_SEXO": {
+      "dtype": "int8",
+      "tipo_semantico": "categorica_nominal",
+      "significado": {
+        "0": "Feminino (F)",
+        "1": "Masculino (M)"
+      }
+    }
+  },
+  "linhagem_censitaria_por_edicao": [
+    {
+      "ano": 2020,
+      "arquivo_csv": "MICRODADOS_ENEM_2020.csv",
+      "n_inscritos_brutos": 5783109,
+      "n_excluidos_treineiro_3": 557425,
+      "n_excluidos_conclusao_4": 35578,
+      "n_elegiveis_conclusao_1_2": 5190106,
+      "n_presentes_4_provas": 2235159,
+      "n_notas_validas": 2235092,
+      "n_codigos_eja_ou_4": 0,
+      "n_egressos_com_tp_ensino_bruto": 0,
+      "n_tp_escola_4_exterior_expurgados": 0,
+      "n_tp_cor_raca_6": 0,
+      "n_excluidos_questionario_ou_dominio": 27366,
+      "n_retidos_finais": 2207726,
+      "taxa_retencao_sobre_brutos_pct": 38.18,
+      "taxa_retencao_sobre_1_2_pct": 42.54,
+      "inscricoes_duplicadas": 0,
+      "dist_tp_ensino_cod": {
+        "-9": 1402663,
+        "1": 777376,
+        "0": 23498,
+        "2": 4189
+      },
+      "renda_per_capita_sm_media": 0.6806,
+      "pct_sem_computador": 45.75,
+      "target_m4_media": 512.84,
+      "target_m4_dp": 80.35,
+      "ram_dataframe_mb": 37.9,
+      "tamanho_parquet_mb": 11.28,
+      "tempo_processamento_s": 92.2
+    },
+    {
+      "ano": 2021,
+      "arquivo_csv": "MICRODADOS_ENEM_2021.csv",
+      "n_inscritos_brutos": 3389832,
+      "n_excluidos_treineiro_3": 437190,
+      "n_excluidos_conclusao_4": 12413,
+      "n_elegiveis_conclusao_1_2": 2940229,
+      "n_presentes_4_provas": 1864224,
+      "n_notas_validas": 1864207,
+      "n_codigos_eja_ou_4": 0,
+      "n_egressos_com_tp_ensino_bruto": 0,
+      "n_tp_escola_4_exterior_expurgados": 0,
+      "n_tp_cor_raca_6": 2,
+      "n_excluidos_questionario_ou_dominio": 1,
+      "n_retidos_finais": 1864206,
+      "taxa_retencao_sobre_brutos_pct": 54.99,
+      "taxa_retencao_sobre_1_2_pct": 63.4,
+      "inscricoes_duplicadas": 0,
+      "dist_tp_ensino_cod": {
+        "-9": 1016813,
+        "1": 824868,
+        "0": 18400,
+        "2": 4125
+      },
+      "renda_per_capita_sm_media": 0.8199,
+      "pct_sem_computador": 39.48,
+      "target_m4_media": 514.45,
+      "target_m4_dp": 80.26,
+      "ram_dataframe_mb": 32.0,
+      "tamanho_parquet_mb": 9.47,
+      "tempo_processamento_s": 63.76
+    },
+    {
+      "ano": 2022,
+      "arquivo_csv": "MICRODADOS_ENEM_2022.csv",
+      "n_inscritos_brutos": 3476105,
+      "n_excluidos_treineiro_3": 512732,
+      "n_excluidos_conclusao_4": 12560,
+      "n_elegiveis_conclusao_1_2": 2950813,
+      "n_presentes_4_provas": 1920850,
+      "n_notas_validas": 1920824,
+      "n_codigos_eja_ou_4": 0,
+      "n_egressos_com_tp_ensino_bruto": 0,
+      "n_tp_escola_4_exterior_expurgados": 0,
+      "n_tp_cor_raca_6": 0,
+      "n_excluidos_questionario_ou_dominio": 0,
+      "n_retidos_finais": 1920824,
+      "taxa_retencao_sobre_brutos_pct": 55.26,
+      "taxa_retencao_sobre_1_2_pct": 65.09,
+      "inscricoes_duplicadas": 0,
+      "dist_tp_ensino_cod": {
+        "-9": 963100,
+        "1": 934600,
+        "0": 18597,
+        "2": 4527
+      },
+      "renda_per_capita_sm_media": 0.7771,
+      "pct_sem_computador": 44.29,
+      "target_m4_media": 522.6,
+      "target_m4_dp": 74.22,
+      "ram_dataframe_mb": 32.97,
+      "tamanho_parquet_mb": 9.75,
+      "tempo_processamento_s": 71.86
+    },
+    {
+      "ano": 2023,
+      "arquivo_csv": "MICRODADOS_ENEM_2023.csv",
+      "n_inscritos_brutos": 3933955,
+      "n_excluidos_treineiro_3": 620067,
+      "n_excluidos_conclusao_4": 17423,
+      "n_elegiveis_conclusao_1_2": 3296465,
+      "n_presentes_4_provas": 2156844,
+      "n_notas_validas": 2156814,
+      "n_codigos_eja_ou_4": 0,
+      "n_egressos_com_tp_ensino_bruto": 0,
+      "n_tp_escola_4_exterior_expurgados": 0,
+      "n_tp_cor_raca_6": 0,
+      "n_excluidos_questionario_ou_dominio": 0,
+      "n_retidos_finais": 2156814,
+      "taxa_retencao_sobre_brutos_pct": 54.83,
+      "taxa_retencao_sobre_1_2_pct": 65.43,
+      "inscricoes_duplicadas": 0,
+      "dist_tp_ensino_cod": {
+        "-9": 1105958,
+        "1": 1023857,
+        "0": 22589,
+        "2": 4410
+      },
+      "renda_per_capita_sm_media": 0.7454,
+      "pct_sem_computador": 50.08,
+      "target_m4_media": 519.27,
+      "target_m4_dp": 83.07,
+      "ram_dataframe_mb": 37.02,
+      "tamanho_parquet_mb": 11.08,
+      "tempo_processamento_s": 83.92
+    }
+  ]
+}
