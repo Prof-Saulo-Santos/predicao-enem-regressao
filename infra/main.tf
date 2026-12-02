@@ -1,0 +1,282 @@
+data "aws_caller_identity" "current" {}
+
+data "aws_iam_openid_connect_provider" "github_existing" {
+  count = (!var.create_github_oidc_provider && var.existing_github_oidc_provider_arn == "") ? 1 : 0
+  url   = "https://token.actions.githubusercontent.com"
+}
+
+locals {
+  account_id  = data.aws_caller_identity.current.account_id
+  bucket_name = "${var.project_name}-${local.account_id}"
+  github_oidc_arn = (
+    var.create_github_oidc_provider
+    ? aws_iam_openid_connect_provider.github[0].arn
+    : (
+      var.existing_github_oidc_provider_arn != ""
+      ? var.existing_github_oidc_provider_arn
+      : data.aws_iam_openid_connect_provider.github_existing[0].arn
+    )
+  )
+}
+
+# ==============================================================================
+# 1. AMAZON S3 — Armazenamento unificado isolado para DVC (dvc-store/) e MLflow (mlflow-artifacts/)
+# ==============================================================================
+resource "aws_s3_bucket" "mlops_storage" {
+  bucket        = local.bucket_name
+  force_destroy = true # Permite teardown completo via terraform destroy pós-banca
+}
+
+resource "aws_s3_bucket_versioning" "mlops_storage" {
+  bucket = aws_s3_bucket.mlops_storage.id
+
+  versioning_configuration {
+    status = "Enabled"
+  }
+}
+
+resource "aws_s3_bucket_server_side_encryption_configuration" "mlops_storage" {
+  bucket = aws_s3_bucket.mlops_storage.id
+
+  rule {
+    apply_server_side_encryption_by_default {
+      sse_algorithm = "AES256"
+    }
+  }
+}
+
+resource "aws_s3_bucket_public_access_block" "mlops_storage" {
+  bucket = aws_s3_bucket.mlops_storage.id
+
+  block_public_acls       = true
+  block_public_policy     = true
+  ignore_public_acls      = true
+  restrict_public_buckets = true
+}
+
+# ==============================================================================
+# 2. AMAZON ECR — Registro privado de imagens Docker com limpeza automática FinOps
+# ==============================================================================
+resource "aws_ecr_repository" "api" {
+  name                 = var.ecr_repository_name
+  image_tag_mutability = "MUTABLE"
+  force_delete         = true
+
+  image_scanning_configuration {
+    scan_on_push = true
+  }
+}
+
+resource "aws_ecr_lifecycle_policy" "api_finops" {
+  repository = aws_ecr_repository.api.name
+
+  policy = jsonencode({
+    rules = [
+      {
+        rulePriority = 1
+        description  = "Manter apenas as 5 imagens mais recentes para controle de custo FinOps"
+        selection = {
+          tagStatus   = "any"
+          countType   = "imageCountMoreThan"
+          countNumber = 5
+        }
+        action = {
+          type = "expire"
+        }
+      }
+    ]
+  })
+}
+
+# ==============================================================================
+# 3. IAM & OIDC — Autenticação temporária sem chaves estáticas para GitHub Actions
+# ==============================================================================
+resource "aws_iam_openid_connect_provider" "github" {
+  count = var.create_github_oidc_provider ? 1 : 0
+
+  url             = "https://token.actions.githubusercontent.com"
+  client_id_list  = ["sts.amazonaws.com"]
+  thumbprint_list = ["6938fd4d98bab03faadb97b34396831e3780aea1", "1c58a3a8518e8759bf075b76b750d4f2df264fcd"]
+}
+
+data "aws_iam_policy_document" "github_actions_assume" {
+  statement {
+    effect  = "Allow"
+    actions = ["sts:AssumeRoleWithWebIdentity"]
+
+    principals {
+      type        = "Federated"
+      identifiers = [local.github_oidc_arn]
+    }
+
+    condition {
+      test     = "StringEquals"
+      variable = "token.actions.githubusercontent.com:aud"
+      values   = ["sts.amazonaws.com"]
+    }
+
+    condition {
+      test     = "StringLike"
+      variable = "token.actions.githubusercontent.com:sub"
+      values   = ["repo:${var.github_repo}:ref:refs/heads/main"]
+    }
+  }
+}
+
+resource "aws_iam_role" "github_actions" {
+  name               = "${var.project_name}-github-actions"
+  assume_role_policy = data.aws_iam_policy_document.github_actions_assume.json
+}
+
+data "aws_iam_policy_document" "github_actions_permissions" {
+  statement {
+    sid       = "ECRAuthToken"
+    effect    = "Allow"
+    actions   = ["ecr:GetAuthorizationToken"]
+    resources = ["*"]
+  }
+
+  statement {
+    sid    = "ECRPushPullRepository"
+    effect = "Allow"
+    actions = [
+      "ecr:BatchCheckLayerAvailability",
+      "ecr:CompleteLayerUpload",
+      "ecr:CreateRepository",
+      "ecr:DescribeRepositories",
+      "ecr:GetDownloadUrlForLayer",
+      "ecr:InitiateLayerUpload",
+      "ecr:ListImages",
+      "ecr:PutImage",
+      "ecr:UploadLayerPart"
+    ]
+    resources = [aws_ecr_repository.api.arn]
+  }
+
+  statement {
+    sid    = "ECSExpressDeployTrigger"
+    effect = "Allow"
+    actions = [
+      "ecs:DescribeClusters",
+      "ecs:DescribeExpressGatewayService",
+      "ecs:DescribeServiceDeployments",
+      "ecs:DescribeServices",
+      "ecs:ListServiceDeployments",
+      "ecs:UpdateExpressGatewayService"
+    ]
+    resources = ["*"]
+  }
+
+  statement {
+    sid     = "ECSPassRoles"
+    effect  = "Allow"
+    actions = ["iam:PassRole"]
+    resources = [
+      aws_iam_role.ecs_execution.arn,
+      aws_iam_role.ecs_infrastructure.arn
+    ]
+
+    condition {
+      test     = "StringEquals"
+      variable = "iam:PassedToService"
+      values = [
+        "ecs.amazonaws.com",
+        "ecs-tasks.amazonaws.com"
+      ]
+    }
+  }
+}
+
+resource "aws_iam_role_policy" "github_actions" {
+  name   = "${var.project_name}-cicd-policy"
+  role   = aws_iam_role.github_actions.id
+  policy = data.aws_iam_policy_document.github_actions_permissions.json
+}
+
+# ==============================================================================
+# 4. AMAZON ECS EXPRESS MODE — Plano Online de Serving (ligado sob demanda FinOps)
+# ==============================================================================
+data "aws_iam_policy_document" "ecs_tasks_assume" {
+  statement {
+    effect  = "Allow"
+    actions = ["sts:AssumeRole"]
+
+    principals {
+      type        = "Service"
+      identifiers = ["ecs-tasks.amazonaws.com"]
+    }
+  }
+}
+
+resource "aws_iam_role" "ecs_execution" {
+  name               = "${var.project_name}-ecs-execution"
+  assume_role_policy = data.aws_iam_policy_document.ecs_tasks_assume.json
+}
+
+resource "aws_iam_role_policy_attachment" "ecs_execution" {
+  role       = aws_iam_role.ecs_execution.name
+  policy_arn = "arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy"
+}
+
+data "aws_iam_policy_document" "ecs_infrastructure_assume" {
+  statement {
+    effect  = "Allow"
+    actions = ["sts:AssumeRole"]
+
+    principals {
+      type        = "Service"
+      identifiers = ["ecs.amazonaws.com"]
+    }
+  }
+}
+
+resource "aws_iam_role" "ecs_infrastructure" {
+  name               = "${var.project_name}-ecs-infrastructure"
+  assume_role_policy = data.aws_iam_policy_document.ecs_infrastructure_assume.json
+}
+
+resource "aws_iam_role_policy_attachment" "ecs_infrastructure" {
+  role       = aws_iam_role.ecs_infrastructure.name
+  policy_arn = "arn:aws:iam::aws:policy/service-role/AmazonECSInfrastructureRoleforExpressGatewayServices"
+}
+
+resource "aws_ecs_cluster" "api" {
+  count = var.create_ecs ? 1 : 0
+
+  name = "${var.project_name}-cluster"
+}
+
+resource "aws_ecs_express_gateway_service" "api" {
+  count = var.create_ecs ? 1 : 0
+
+  service_name            = "${var.project_name}-api"
+  cluster                 = aws_ecs_cluster.api[0].name
+  execution_role_arn      = aws_iam_role.ecs_execution.arn
+  infrastructure_role_arn = aws_iam_role.ecs_infrastructure.arn
+  cpu                     = var.ecs_cpu
+  memory                  = var.ecs_memory
+  health_check_path       = "/health"
+  wait_for_steady_state   = true
+
+  primary_container {
+    image          = "${aws_ecr_repository.api.repository_url}:${var.image_tag}"
+    container_port = 8000
+
+    environment {
+      name  = "MODEL_PATH"
+      value = "/app/models/enem.pkl"
+    }
+
+    environment {
+      name  = "MODEL_CARD_PATH"
+      value = "/app/models/enem_model_card.json"
+    }
+  }
+
+  scaling_target {
+    auto_scaling_metric       = "AVERAGE_CPU"
+    auto_scaling_target_value = 70
+    min_task_count            = 1
+    max_task_count            = 2
+  }
+}

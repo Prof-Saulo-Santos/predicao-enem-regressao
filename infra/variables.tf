@@ -1,0 +1,59 @@
+variable "aws_region" {
+  description = "Região AWS para provisionamento isolado de S3, ECR, IAM e ECS Express Mode"
+  type        = string
+  default     = "us-east-1"
+}
+
+variable "project_name" {
+  description = "Prefixo padrão para nomeação isolada dos recursos do projeto predicao-enem-regressao"
+  type        = string
+  default     = "tcc-enem-equidade-mlops"
+}
+
+variable "ecr_repository_name" {
+  description = "Nome do repositório privado no Amazon ECR (isolado do projeto matriz)"
+  type        = string
+  default     = "predicao-enem-regressao-api"
+}
+
+variable "github_repo" {
+  description = "Repositório GitHub autorizado a assumir a role via OIDC (formato owner/repo)"
+  type        = string
+  default     = "Prof-Saulo-Santos/predicao-enem-regressao"
+}
+
+variable "create_github_oidc_provider" {
+  description = "Define se o provedor OIDC do GitHub deve ser criado (use false quando a conta AWS já possuir o provedor token.actions.githubusercontent.com)"
+  type        = bool
+  default     = true
+}
+
+variable "existing_github_oidc_provider_arn" {
+  description = "ARN explícito de provedor OIDC do GitHub já existente na conta (se vazio com create_github_oidc_provider=false, consulta automaticamente via data source)"
+  type        = string
+  default     = ""
+}
+
+variable "create_ecs" {
+  description = "Habilita a criação do serviço AWS ECS Express Mode (manter false na fundação DVC/MLflow e fora de testes/banca para custo zero de compute/ALB)"
+  type        = bool
+  default     = false
+}
+
+variable "image_tag" {
+  description = "Tag da imagem Docker no Amazon ECR consumida pelo AWS ECS Express Mode"
+  type        = string
+  default     = "latest"
+}
+
+variable "ecs_cpu" {
+  description = "Unidades de vCPU da task Fargate no ECS Express Mode (256, 512, 1024 = 1 vCPU)"
+  type        = string
+  default     = "1024"
+}
+
+variable "ecs_memory" {
+  description = "Memória RAM da task Fargate em MiB no ECS Express Mode (512, 1024, 2048 = 2 GB)"
+  type        = string
+  default     = "2048"
+}

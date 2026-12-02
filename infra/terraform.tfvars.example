@@ -1,0 +1,15 @@
+# Copie para infra/terraform.tfvars se desejar sobrescrever os padrões (arquivo ignorado no Git)
+aws_region                  = "us-east-1"
+project_name                = "tcc-enem-equidade-mlops"
+ecr_repository_name         = "predicao-enem-regressao-api"
+github_repo                 = "Prof-Saulo-Santos/predicao-enem-regressao"
+# Na conta AWS compartilhada com mba-tcc-enem, use false para reutilizar o provedor OIDC existente
+create_github_oidc_provider = false
+# existing_github_oidc_provider_arn = "arn:aws:iam::<ACCOUNT_ID>:oidc-provider/token.actions.githubusercontent.com"
+
+# Estágio 1 (fundação S3/DVC/ECR/OIDC com custo zero de compute/ALB): mantenha false
+# Estágio 2 (após push da imagem no ECR): altere para true ou passe -var="create_ecs=true"
+create_ecs = false
+image_tag  = "latest"
+ecs_cpu    = "1024"
+ecs_memory = "2048"
