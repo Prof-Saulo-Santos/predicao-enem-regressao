@@ -1,0 +1,46 @@
+# Controle de versão e ambientes locais
+.git/
+.github/
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.ipynb_checkpoints/
+
+# Dados brutos e processados (Big Data - dezenas de GBs)
+data/
+notebooks/
+mlruns/
+mlflow.db
+media/
+scratch/
+scripts/
+
+# Infraestrutura, testes, observabilidade, documentação e DVC
+infra/
+tests/
+monitoring/
+docs/
+.dvc/
+
+# Segredos, chaves e variáveis locais
+.env
+.env.*
+*.pem
+*.key
+
+# Documentação e relatórios pesados do laboratório (Etapa 1)
+*.md
+*.docx
+models/*.csv
+models/*.ubj
+
+# Front-end isolado (Streamlit + RAG)
+frontend/
+
+# Space isolado do Hugging Face (Gradio + ZeroGPU + RAG)
+hf_rag_space/
+

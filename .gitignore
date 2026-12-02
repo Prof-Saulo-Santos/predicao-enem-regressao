@@ -1,0 +1,41 @@
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.ipynb_checkpoints/
+mlruns/
+mlflow.db
+scratch/
+*.docx
+
+# Dados brutos e binários Parquet pesados (versionados via DVC + S3)
+data/raw/
+data/processed/*.parquet
+data/processed/safras_consolidacao/
+
+# Cache e temporários locais do DVC (preservando .dvc/config e *.dvc)
+.dvc/cache/
+.dvc/tmp/
+
+# Terraform (nunca versionar estado local, cache de providers, planos ou tfvars reais)
+infra/.terraform/
+infra/*.tfstate
+infra/*.tfstate.*
+infra/terraform.tfvars
+infra/*.tfplan
+infra/crash.log
+
+# Segredos, chaves privadas e variáveis locais
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Notas e rascunhos locais pessoais (não versionar no GitHub)
+*nao-enviar-github.md
+*MLOps-nao-enviar-github.md
+*como-testar.md
