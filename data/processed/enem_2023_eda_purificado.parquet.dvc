@@ -1,0 +1,5 @@
+outs:
+- md5: 773644f57630b53e541e0d08b3af62d9
+  size: 28167331
+  hash: md5
+  path: enem_2023_eda_purificado.parquet

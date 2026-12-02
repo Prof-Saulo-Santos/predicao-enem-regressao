@@ -1,0 +1,5 @@
+outs:
+- md5: 83516b676d6098a9b898e485f6918e44
+  size: 43500637
+  hash: md5
+  path: enem_2020_2023_consolidado.parquet
