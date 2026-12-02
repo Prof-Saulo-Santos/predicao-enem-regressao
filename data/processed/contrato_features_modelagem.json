@@ -2,7 +2,7 @@
     "nome_contrato": "enem_2023_nucleo_titular_cor_raca_tp_ensino",
     "versao_contrato": "2.0",
     "status_contrato": "titular_nb03_com_sensibilidade_para_nb04_05_06",
-    "data_geracao_utc": "2026-12-02T13:57:04Z",
+    "data_geracao_utc": "2026-12-02T14:01:52Z",
     "janela_historica_prevista": "2020-2023 (a confirmar formalmente no NB04, com investigação da descontinuidade de 3-EJA)",
     "populacao_alvo": "TP_ST_CONCLUSAO in {1, 2} (sem treineiros 3 e código 4)",
     "granularidade": "um_registro_por_candidato",
