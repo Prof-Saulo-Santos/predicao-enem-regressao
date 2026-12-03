@@ -1,0 +1,51 @@
+# ==============================================================================
+# Stack MLOps isolada — Projeto: predicao-enem-regressao
+# Etapa 4 (1A): PostgreSQL (Backend Store) + MLflow 3.17.2 (Artifact Store S3)
+# Nota: serviços da API FastAPI e observabilidade serão adicionados nas Etapas 5-6.
+# ==============================================================================
+name: predicao-enem-equidade
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: predicao-enem-mlflow-postgres
+    profiles: ["mlops"]
+    ports:
+      - "${MLFLOW_PG_PORT:-5433}:5432"
+    environment:
+      - POSTGRES_USER=${MLFLOW_PG_USER:-mlflow}
+      - POSTGRES_PASSWORD=${MLFLOW_PG_PASSWORD:-mlflow}
+      - POSTGRES_DB=${MLFLOW_PG_DB:-mlflow_equidade}
+    volumes:
+      - predicao_enem_postgres_mlflow_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${MLFLOW_PG_USER:-mlflow} -d ${MLFLOW_PG_DB:-mlflow_equidade}"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+      start_period: 60s
+    restart: unless-stopped
+
+  mlflow-server:
+    build:
+      context: .
+      dockerfile: Dockerfile.mlflow
+    image: predicao-enem-mlflow-server:3.17.2
+    container_name: predicao-enem-mlflow-server
+    profiles: ["mlops"]
+    ports:
+      - "${MLFLOW_PORT:-5001}:5000"
+    environment:
+      - MLFLOW_BACKEND_URI=postgresql+psycopg2://${MLFLOW_PG_USER:-mlflow}:${MLFLOW_PG_PASSWORD:-mlflow}@postgres:5432/${MLFLOW_PG_DB:-mlflow_equidade}
+      - MLFLOW_ARTIFACT_ROOT=${MLFLOW_ARTIFACT_ROOT:-s3://tcc-enem-equidade-mlops-703671922740/mlflow-artifacts}
+      - AWS_DEFAULT_REGION=${AWS_REGION:-us-east-1}
+      - AWS_SDK_LOAD_CONFIG=1
+    volumes:
+      - ${HOME}/.aws:/root/.aws:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  predicao_enem_postgres_mlflow_data:
