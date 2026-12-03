@@ -1,11 +1,64 @@
 # ==============================================================================
-# Stack MLOps isolada — Projeto: predicao-enem-regressao
-# Etapa 4 (1A): PostgreSQL (Backend Store) + MLflow 3.17.2 (Artifact Store S3)
-# Nota: serviços da API FastAPI e observabilidade serão adicionados nas Etapas 5-6.
+# Stack MLOps & Serving isolada — Projeto: predicao-enem-regressao
+# Perfis:
+#   - Padrão (sem profile): API FastAPI C5 (:8000)
+#   - monitoring: API FastAPI (:8000) + Prometheus (:9090) + Grafana (:3000)
+#   - mlops: PostgreSQL 16 (:5433) + MLflow Server 3.17.2 (:5001) -> S3
 # ==============================================================================
 name: predicao-enem-equidade
 
 services:
+  enem-api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: predicao-enem-equidade-api:v1
+    container_name: predicao-enem-api
+    ports:
+      - "${API_PORT:-8000}:8000"
+    environment:
+      - MODEL_PATH=/app/models/enem.pkl
+      - MODEL_CARD_PATH=/app/models/enem_model_card.json
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; r = urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3); assert r.status == 200"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    restart: unless-stopped
+
+  prometheus:
+    image: prom/prometheus:latest
+    container_name: predicao-enem-prometheus
+    profiles: ["monitoring"]
+    ports:
+      - "${PROMETHEUS_PORT:-9090}:9090"
+    volumes:
+      - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.retention.time=7d"
+    depends_on:
+      enem-api:
+        condition: service_healthy
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana:latest
+    container_name: predicao-enem-grafana
+    profiles: ["monitoring"]
+    ports:
+      - "${GRAFANA_PORT:-3000}:3000"
+    environment:
+      - GF_SECURITY_ADMIN_USER=${GRAFANA_ADMIN_USER:-admin}
+      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD:-admin}
+      - GF_USERS_ALLOW_SIGN_UP=false
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+    depends_on:
+      - prometheus
+    restart: unless-stopped
+
   postgres:
     image: postgres:16-alpine
     container_name: predicao-enem-mlflow-postgres
