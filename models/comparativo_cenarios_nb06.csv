@@ -1,0 +1,7 @@
+Cenário,ID Contrato,Features,CV R² (1M),CV RMSE (1M),Holdout R²,Holdout RMSE,Holdout MAE,OOT 2023 R²,OOT 2023 RMSE,OOT 2023 Viés,|SHAP| TP_ENSINO_COD,|SHAP| TP_ESCOLA,Latência / 10k (ms)
+C1: Baseline v1 (6),cenario_1_baseline_matriz_v1_6,6,0.3643,63.613,0.36557,63.5347,50.3657,,,,,,138.594
+C2: Base + Raça (6),cenario_2_base_cor_raca_6,6,0.36684,63.486,0.36817,63.4045,50.2894,,,,,,144.658
+C3: Troca Q002->Ensino (6),cenario_3_troca_q002_tp_ensino_6,6,0.35561,64.0467,0.35657,63.9835,50.7852,0.33809,67.5869,-5.19,2.077,,163.178
+C4: Titular 2A (7),cenario_4_nucleo_titular_2a_7,7,0.36866,63.3949,0.36994,63.3156,50.2083,0.35194,66.8757,-4.841,1.245,,156.167
+C5: + TP_ESCOLA (8),cenario_5_sensibilidade_tp_escola_8,8,0.37423,63.1143,0.37535,63.0428,49.9853,0.35917,66.5016,-4.631,1.982,5.079,190.103
+C6: Completo (9),cenario_6_sensibilidade_completa_9,9,0.38018,62.8134,0.3813,62.7422,49.695,0.36265,66.3209,-4.653,2.01,4.489,223.749

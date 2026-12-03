@@ -1,0 +1,7 @@
+Cenário,ID Contrato,Qtd,Best Iter,R² Holdout,RMSE Holdout (pts),MAE Holdout (pts),RMSE / σ,Latência / 10k (ms),Tempo Treino (s),MLflow Run ID
+C1: Baseline v1 (6),cenario_1_baseline_matriz_v1_6,6,645,0.36557,63.5347,50.3657,0.79651,138.594,324.17,c6342f91
+C2: Base + Raça (6),cenario_2_base_cor_raca_6,6,649,0.36817,63.4045,50.2894,0.79488,144.658,338.98,6ef74c55
+C3: Troca Q002->Ensino (6),cenario_3_troca_q002_tp_ensino_6,6,631,0.35657,63.9835,50.7852,0.80214,163.178,374.31,b26c4b32
+C4: Titular 2A (7),cenario_4_nucleo_titular_2a_7,7,644,0.36994,63.3156,50.2083,0.79377,156.167,439.47,f2d9c4b1
+C5: + TP_ESCOLA (8),cenario_5_sensibilidade_tp_escola_8,8,649,0.37535,63.0428,49.9853,0.79035,190.103,418.62,a8454810
+C6: Completo (9),cenario_6_sensibilidade_completa_9,9,649,0.3813,62.7422,49.695,0.78658,223.749,454.1,d53c6f31

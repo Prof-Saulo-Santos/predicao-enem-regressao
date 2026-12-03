@@ -1,0 +1,440 @@
+{
+  "nome_artefato": "enem.pkl",
+  "caminho_relativo": "models/enem.pkl",
+  "cenario_aprovado": "cenario_5_sensibilidade_tp_escola_8",
+  "modelo_registrado_mlflow": "enem_equidade_tp_ensino_producao",
+  "mlflow_run_id_campeao": "a8454810dd6145e8837dc5c2f00bae62",
+  "data_treinamento_utc": "2026-12-03T19:23:10Z",
+  "classe_modelo_campeao": "XGBRegressor",
+  "sha256_enem_pkl": "45cbece25905770af717583e9118e13ca04f1c5468c6bb50395f27a7405864f1",
+  "tamanho_disco_mb": 1.86,
+  "linhagem_dados": {
+    "parquet_origem": "data/processed/enem_2020_2023_consolidado.parquet",
+    "sha256_parquet_origem": "5664754ffbcb7de45ae9dd52e80aaedc57a0253ac51098693bb3dbf2b6c18fe3",
+    "janela_historica": "2020-2023",
+    "n_total_censo": 8149570,
+    "n_holdout_cego": 1629914
+  },
+  "ambiente_treinamento": {
+    "python": "3.13.9",
+    "numpy": "2.5.3",
+    "pandas": "3.0.5",
+    "scikit_learn": "1.9.0",
+    "xgboost": "3.4.1",
+    "mlflow": "3.17.2",
+    "shap": "0.54.1"
+  },
+  "contrato_inferencia_api": {
+    "alvo": "TARGET_M4",
+    "unidade_alvo": "pontos_escala_tri_0_a_1000",
+    "estrategia_nominal": "2A_pandas_categorical_unordered",
+    "features_ordenadas": [
+      "RENDA_PER_CAPITA",
+      "Q024",
+      "TP_ANO_CONCLUIU",
+      "TP_LINGUA",
+      "TP_COR_RACA",
+      "Q002",
+      "TP_ENSINO_COD",
+      "TP_ESCOLA"
+    ],
+    "features_nominais": [
+      "TP_LINGUA",
+      "TP_COR_RACA",
+      "TP_ENSINO_COD",
+      "TP_ESCOLA"
+    ],
+    "categorias_nominais": {
+      "TP_LINGUA": [
+        0,
+        1
+      ],
+      "TP_COR_RACA": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ],
+      "TP_ENSINO_COD": [
+        -9,
+        0,
+        1,
+        2
+      ],
+      "TP_ESCOLA": [
+        1,
+        2,
+        3
+      ]
+    },
+    "especificacao_campos": {
+      "RENDA_PER_CAPITA": {
+        "tipo": "float",
+        "tratamento": "numerica_continua",
+        "min": 0.0,
+        "max": 25.0,
+        "descricao": "Renda Per Capita (SM/morador)"
+      },
+      "Q024": {
+        "tipo": "int",
+        "tratamento": "ordinal_numerica",
+        "valores_validos": [
+          0,
+          1,
+          2,
+          3,
+          4
+        ],
+        "descricao": "Posse de Computador (0 a 4)"
+      },
+      "TP_ANO_CONCLUIU": {
+        "tipo": "int",
+        "tratamento": "ordinal_codificada",
+        "valores_validos": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12,
+          13,
+          14
+        ],
+        "descricao": "Anos desde Conclusão EM (0 a 14+)"
+      },
+      "TP_LINGUA": {
+        "tipo": "int",
+        "tratamento": "nominal_category",
+        "valores_validos": [
+          0,
+          1
+        ],
+        "significado": {
+          "0": "0: Inglês",
+          "1": "1: Espanhol"
+        },
+        "descricao": "Língua Estrangeira (0=Ing, 1=Esp)"
+      },
+      "TP_COR_RACA": {
+        "tipo": "int",
+        "tratamento": "nominal_category",
+        "valores_validos": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6
+        ],
+        "significado": {
+          "0": "0: Não Declarado",
+          "1": "1: Branca",
+          "2": "2: Preta",
+          "3": "3: Parda",
+          "4": "4: Amarela",
+          "5": "5: Indígena",
+          "6": "6: Sem Informação"
+        },
+        "descricao": "Cor/Raça Autodeclarada (0 a 6)"
+      },
+      "Q002": {
+        "tipo": "int",
+        "tratamento": "ordinal_numerica",
+        "valores_validos": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7
+        ],
+        "descricao": "Escolaridade Materna (0 a 7)"
+      },
+      "TP_ENSINO_COD": {
+        "tipo": "int",
+        "tratamento": "nominal_category",
+        "valores_validos": [
+          -9,
+          0,
+          1,
+          2
+        ],
+        "significado": {
+          "-9": "-9: Já Concluiu (Egresso)",
+          "0": "0: Concluinte (NaN)",
+          "1": "1: Ensino Regular",
+          "2": "2: Educação Especial"
+        },
+        "descricao": "Modalidade de Ensino (-9, 0, 1, 2)"
+      },
+      "TP_ESCOLA": {
+        "tipo": "int",
+        "tratamento": "nominal_category",
+        "valores_validos": [
+          1,
+          2,
+          3
+        ],
+        "significado": {
+          "1": "1: Não Respondeu (Egresso)",
+          "2": "2: Pública",
+          "3": "3: Privada"
+        },
+        "descricao": "Rede Escolar EM (1=N/R, 2=Púb, 3=Priv)"
+      }
+    }
+  },
+  "metricas_oficiais": {
+    "holdout_estratificado_campeao": {
+      "r2": 0.37535,
+      "rmse": 63.0428,
+      "mae": 49.9853,
+      "erro_relativo_sigma": 0.79035,
+      "best_iteration": 649,
+      "latencia_10k_ms": 190.103,
+      "tempo_treino_s": 418.62
+    },
+    "out_of_time_2020_2022_para_2023_campeao": {
+      "r2": 0.35917,
+      "rmse": 66.5016,
+      "mae": 52.0299,
+      "erro_relativo_sigma": 0.80052,
+      "vies_medio_pts": -4.631
+    },
+    "desempenho_por_ano_holdout": [
+      {
+        "cenario": "cenario_5_sensibilidade_tp_escola_8",
+        "rotulo": "C5: + TP_ESCOLA (8)",
+        "ano": 2020,
+        "n_holdout": 441545,
+        "r2": 0.3854,
+        "rmse": 62.8748,
+        "mae": 50.4603,
+        "erro_relativo_sigma": 0.78397,
+        "media_real_m4": 512.95,
+        "media_prevista_m4": 513.54,
+        "vies_medio_pts": 0.59
+      },
+      {
+        "cenario": "cenario_5_sensibilidade_tp_escola_8",
+        "rotulo": "C5: + TP_ESCOLA (8)",
+        "ano": 2021,
+        "n_holdout": 372841,
+        "r2": 0.37593,
+        "rmse": 63.5298,
+        "mae": 50.9456,
+        "erro_relativo_sigma": 0.78998,
+        "media_real_m4": 514.57,
+        "media_prevista_m4": 521.77,
+        "vies_medio_pts": 7.2
+      },
+      {
+        "cenario": "cenario_5_sensibilidade_tp_escola_8",
+        "rotulo": "C5: + TP_ESCOLA (8)",
+        "ano": 2022,
+        "n_holdout": 384165,
+        "r2": 0.3741,
+        "rmse": 58.6073,
+        "mae": 46.2438,
+        "erro_relativo_sigma": 0.79114,
+        "media_real_m4": 522.76,
+        "media_prevista_m4": 518.45,
+        "vies_medio_pts": -4.31
+      },
+      {
+        "cenario": "cenario_5_sensibilidade_tp_escola_8",
+        "rotulo": "C5: + TP_ESCOLA (8)",
+        "ano": 2023,
+        "n_holdout": 431363,
+        "r2": 0.36111,
+        "rmse": 66.508,
+        "mae": 52.0014,
+        "erro_relativo_sigma": 0.79931,
+        "media_real_m4": 519.36,
+        "media_prevista_m4": 515.89,
+        "vies_medio_pts": -3.47
+      }
+    ],
+    "comparativo_todos_6_cenarios": [
+      {
+        "Cenário": "C1: Baseline v1 (6)",
+        "ID Contrato": "cenario_1_baseline_matriz_v1_6",
+        "Features": 6,
+        "CV R² (1M)": 0.3643,
+        "CV RMSE (1M)": 63.613,
+        "Holdout R²": 0.36557,
+        "Holdout RMSE": 63.5347,
+        "Holdout MAE": 50.3657,
+        "OOT 2023 R²": null,
+        "OOT 2023 RMSE": null,
+        "OOT 2023 Viés": null,
+        "|SHAP| TP_ENSINO_COD": null,
+        "|SHAP| TP_ESCOLA": null,
+        "Latência / 10k (ms)": 138.594
+      },
+      {
+        "Cenário": "C2: Base + Raça (6)",
+        "ID Contrato": "cenario_2_base_cor_raca_6",
+        "Features": 6,
+        "CV R² (1M)": 0.36684,
+        "CV RMSE (1M)": 63.486,
+        "Holdout R²": 0.36817,
+        "Holdout RMSE": 63.4045,
+        "Holdout MAE": 50.2894,
+        "OOT 2023 R²": null,
+        "OOT 2023 RMSE": null,
+        "OOT 2023 Viés": null,
+        "|SHAP| TP_ENSINO_COD": null,
+        "|SHAP| TP_ESCOLA": null,
+        "Latência / 10k (ms)": 144.658
+      },
+      {
+        "Cenário": "C3: Troca Q002->Ensino (6)",
+        "ID Contrato": "cenario_3_troca_q002_tp_ensino_6",
+        "Features": 6,
+        "CV R² (1M)": 0.35561,
+        "CV RMSE (1M)": 64.0467,
+        "Holdout R²": 0.35657,
+        "Holdout RMSE": 63.9835,
+        "Holdout MAE": 50.7852,
+        "OOT 2023 R²": 0.33809,
+        "OOT 2023 RMSE": 67.5869,
+        "OOT 2023 Viés": -5.19,
+        "|SHAP| TP_ENSINO_COD": 2.077,
+        "|SHAP| TP_ESCOLA": null,
+        "Latência / 10k (ms)": 163.178
+      },
+      {
+        "Cenário": "C4: Titular 2A (7)",
+        "ID Contrato": "cenario_4_nucleo_titular_2a_7",
+        "Features": 7,
+        "CV R² (1M)": 0.36866,
+        "CV RMSE (1M)": 63.3949,
+        "Holdout R²": 0.36994,
+        "Holdout RMSE": 63.3156,
+        "Holdout MAE": 50.2083,
+        "OOT 2023 R²": 0.35194,
+        "OOT 2023 RMSE": 66.8757,
+        "OOT 2023 Viés": -4.841,
+        "|SHAP| TP_ENSINO_COD": 1.245,
+        "|SHAP| TP_ESCOLA": null,
+        "Latência / 10k (ms)": 156.167
+      },
+      {
+        "Cenário": "C5: + TP_ESCOLA (8)",
+        "ID Contrato": "cenario_5_sensibilidade_tp_escola_8",
+        "Features": 8,
+        "CV R² (1M)": 0.37423,
+        "CV RMSE (1M)": 63.1143,
+        "Holdout R²": 0.37535,
+        "Holdout RMSE": 63.0428,
+        "Holdout MAE": 49.9853,
+        "OOT 2023 R²": 0.35917,
+        "OOT 2023 RMSE": 66.5016,
+        "OOT 2023 Viés": -4.631,
+        "|SHAP| TP_ENSINO_COD": 1.982,
+        "|SHAP| TP_ESCOLA": 5.079,
+        "Latência / 10k (ms)": 190.103
+      },
+      {
+        "Cenário": "C6: Completo (9)",
+        "ID Contrato": "cenario_6_sensibilidade_completa_9",
+        "Features": 9,
+        "CV R² (1M)": 0.38018,
+        "CV RMSE (1M)": 62.8134,
+        "Holdout R²": 0.3813,
+        "Holdout RMSE": 62.7422,
+        "Holdout MAE": 49.695,
+        "OOT 2023 R²": 0.36265,
+        "OOT 2023 RMSE": 66.3209,
+        "OOT 2023 Viés": -4.653,
+        "|SHAP| TP_ENSINO_COD": 2.01,
+        "|SHAP| TP_ESCOLA": 4.489,
+        "Latência / 10k (ms)": 223.749
+      }
+    ]
+  },
+  "explicabilidade_shap": {
+    "valor_base_esperado_tri": 517.1688,
+    "n_amostras_holdout_shap": 4000,
+    "ranking_global": [
+      {
+        "Feature": "RENDA_PER_CAPITA",
+        "Descrição Sociológica": "Renda Per Capita (SM/morador)",
+        "|SHAP| Médio (pts TRI)": 19.018,
+        "Participação Relativa (%)": 25.43,
+        "Min SHAP (pts)": -42.39,
+        "Max SHAP (pts)": 91.22
+      },
+      {
+        "Feature": "Q024",
+        "Descrição Sociológica": "Posse de Computador (0 a 4)",
+        "|SHAP| Médio (pts TRI)": 13.014,
+        "Participação Relativa (%)": 17.4,
+        "Min SHAP (pts)": -21.95,
+        "Max SHAP (pts)": 42.62
+      },
+      {
+        "Feature": "TP_LINGUA",
+        "Descrição Sociológica": "Língua Estrangeira (0=Ing, 1=Esp)",
+        "|SHAP| Médio (pts TRI)": 12.258,
+        "Participação Relativa (%)": 16.39,
+        "Min SHAP (pts)": -30.85,
+        "Max SHAP (pts)": 16.0
+      },
+      {
+        "Feature": "TP_ANO_CONCLUIU",
+        "Descrição Sociológica": "Anos desde Conclusão EM (0 a 14+)",
+        "|SHAP| Médio (pts TRI)": 9.336,
+        "Participação Relativa (%)": 12.48,
+        "Min SHAP (pts)": -17.68,
+        "Max SHAP (pts)": 31.04
+      },
+      {
+        "Feature": "Q002",
+        "Descrição Sociológica": "Escolaridade Materna (0 a 7)",
+        "|SHAP| Médio (pts TRI)": 7.535,
+        "Participação Relativa (%)": 10.07,
+        "Min SHAP (pts)": -35.35,
+        "Max SHAP (pts)": 21.51
+      },
+      {
+        "Feature": "TP_COR_RACA",
+        "Descrição Sociológica": "Cor/Raça Autodeclarada (0 a 6)",
+        "|SHAP| Médio (pts TRI)": 6.577,
+        "Participação Relativa (%)": 8.79,
+        "Min SHAP (pts)": -25.76,
+        "Max SHAP (pts)": 15.51
+      },
+      {
+        "Feature": "TP_ESCOLA",
+        "Descrição Sociológica": "Rede Escolar EM (1=N/R, 2=Púb, 3=Priv)",
+        "|SHAP| Médio (pts TRI)": 5.079,
+        "Participação Relativa (%)": 6.79,
+        "Min SHAP (pts)": -13.09,
+        "Max SHAP (pts)": 27.98
+      },
+      {
+        "Feature": "TP_ENSINO_COD",
+        "Descrição Sociológica": "Modalidade de Ensino (-9, 0, 1, 2)",
+        "|SHAP| Médio (pts TRI)": 1.982,
+        "Participação Relativa (%)": 2.65,
+        "Min SHAP (pts)": -30.13,
+        "Max SHAP (pts)": 3.85
+      }
+    ]
+  }
+}
