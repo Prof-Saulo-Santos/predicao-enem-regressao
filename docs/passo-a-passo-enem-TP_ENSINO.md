@@ -186,10 +186,10 @@ Todas as etapas do novo repositório `predicao-enem-regressao` devem manter inte
 | Etapa | Escopo Resumido | Status | Commit Hash |
 | :---: | :--- | :---: | :---: |
 | **0** | Estrutura base, governança/segurança, cópia `data/raw` (`45G`), `.venv` Python `3.13.9` (`226` deps validadas) e Commit 0 | ✅ Concluída | `1abfdcd` |
-| **1** | Investigação estrutural (`01` validado) & EDA de equidade `2023` sem `3`/`4` (`02` validado; Silver `212.386 × 54`) | ✅ Concluída | `62d2384` *(NB01)* |
-| **2** | `TP_ENSINO_COD`, ablação inicial & mapeamento semântico (`03`, `04`) | ⏳ Pendente | `—` |
-| **3** | Consolidação Gold `2020–2023` & DVC (`05`) | ⏳ Pendente | `—` |
-| **4** | Treinamento 4 cenários, OOT `2023`, TreeSHAP & Model Card (`06`) | ⏳ Pendente | `—` |
+| **1** | Investigação estrutural (`01` validado) & EDA de equidade `2023` sem `3`/`4` (`02` restaurado; Silver `212.386 × 54`) | ✅ Concluída | `62d2384` *(NB01)*, `5eb4c5c` *(NB02)* |
+| **2** | `TP_ENSINO_COD`, ablação inicial & contrato v2.0 (`03`); varredura semântica `2009–2025` & homologação `2020–2023` (`04`) | ✅ Concluída | `b7488d6` *(NB03)*, `d4bbf0c` *(NB04)* |
+| **3** | Consolidação censitária Gold `2020–2023` (`8.149.570 × 11`, SHA-256) (`05`) & DVC + S3 (`tcc-enem-equidade-mlops-703671922740`) | ✅ Concluída | `378e5ff` *(NB05)*, `2e6ecf1` *(DVC)* |
+| **4** | Treinamento `6` cenários do Contrato v2.0, OOT `2023`, TreeSHAP de equidade & Model Card (`06`) | ⏳ Em avaliação | `—` |
 | **5** | API FastAPI, métricas Prometheus & testes Pytest/Ruff/Mypy | ⏳ Pendente | `—` |
-| **6** | Docker multi-stage, Terraform FinOps & GitHub Actions CI/CD | ⏳ Pendente | `—` |
+| **6** | Docker multi-stage, Terraform FinOps (`infra/` fundação S3/ECR/OIDC antecipada em `1f826c6`; pendente ECS/CI) & GitHub Actions | 🟡 Parcial | `1f826c6` *(Infra S3/ECR/OIDC)* |
 | **7** | Documentação final & síntese científica para artigo/banca | ⏳ Pendente | `—` |
