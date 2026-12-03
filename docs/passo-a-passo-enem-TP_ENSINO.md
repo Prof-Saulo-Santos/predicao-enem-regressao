@@ -191,5 +191,5 @@ Todas as etapas do novo repositório `predicao-enem-regressao` devem manter inte
 | **3** | Consolidação censitária Gold `2020–2023` (`8.149.570 × 11`, SHA-256) (`05`) & DVC + S3 (`tcc-enem-equidade-mlops-703671922740`) | ✅ Concluída | `378e5ff` *(NB05)*, `2e6ecf1` *(DVC)* |
 | **4** | Treinamento `6` cenários do Contrato v2.0, OOT `2023`, TreeSHAP, campeão `C5` (`enem.pkl`) & Seção 9 (`06`) | ✅ Concluída | `2c40039` *(MLflow)*, `ab00562` *(NB06+C5)*, `8ca8fc6` *(Seção 9)* |
 | **5** | API FastAPI (`C5`), métricas Prometheus (`13` painéis Grafana `2A`) & `35/35 PASSED` (`Pytest`/`Ruff`/`Mypy`) | ✅ Concluída | `4df040d` *(API C5)*, `953c0c2` *(Testes/Mon.)* |
-| **6** | Docker multi-stage, Terraform FinOps (`infra/` fundação S3/ECR/OIDC antecipada em `1f826c6`; pendente ECS/CI) & GitHub Actions | 🟡 Parcial | `1f826c6` *(Infra S3/ECR/OIDC)* |
+| **6** | Docker multi-stage non-root (`416 MB`), CI/CD GitHub Actions, `frontend/` isolado, ECR push & validação live AWS ECS (`create_ecs=true/false`) | ✅ Concluída | `1f826c6` *(Infra)*, `ffa91f1` *(Docker)*, `a2eaa4a` *(CI/CD)*, `cca7861` *(Frontend)* |
 | **7** | Documentação final & síntese científica para artigo/banca | ⏳ Pendente | `—` |
