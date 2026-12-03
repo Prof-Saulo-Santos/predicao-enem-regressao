@@ -256,7 +256,7 @@ resource "aws_ecs_express_gateway_service" "api" {
   cpu                     = var.ecs_cpu
   memory                  = var.ecs_memory
   health_check_path       = "/health"
-  wait_for_steady_state   = true
+  wait_for_steady_state   = false # Evita erro ListServiceDeployments (>3 meses) do waiter AWS v6.74.0
 
   primary_container {
     image          = "${aws_ecr_repository.api.repository_url}:${var.image_tag}"
