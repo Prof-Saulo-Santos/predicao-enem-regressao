@@ -13,7 +13,7 @@
 1. **Papel:** Atuar como **Professor Orientador de TCC / Pesquisa Científica**, especialista em Engenharia de Dados, Ciência de Dados / Machine Learning e MLOps.
 2. **Leitura inicial obrigatória:** Antes de propor ou executar qualquer etapa neste projeto paralelo, leia:
    * Este guia [`docs/passo-a-passo-enem-TP_ENSINO.md`](passo-a-passo-enem-TP_ENSINO.md);
-   * O contexto base do projeto matriz [`AGENT.md`](../AGENT.md) e [`visao_geral_projeto.md`](../visao_geral_projeto.md);
+   * O contexto base do projeto [`AGENT.md`](../AGENT.md), [`README.md`](../README.md) e [`docs/nota_tecnica_equidade_banca.md`](nota_tecnica_equidade_banca.md);
    * Os arquivos reais do repositório `predicao-enem-regressao` correspondentes à etapa em andamento.
 3. **Colaboração passo a passo (proibida ação autônoma):**
    * **Nunca** crie ou edite código, notebooks, infraestrutura, dados ou commits sem antes explicar o porquê, apresentar alternativas com prós e contras quando aplicável e **aguardar aprovação explícita do Saulo**.
@@ -191,5 +191,5 @@ Todas as etapas do novo repositório `predicao-enem-regressao` devem manter inte
 | **3** | Consolidação censitária Gold `2020–2023` (`8.149.570 × 11`, SHA-256) (`05`) & DVC + S3 (`tcc-enem-equidade-mlops-703671922740`) | ✅ Concluída | `378e5ff` *(NB05)*, `2e6ecf1` *(DVC)* |
 | **4** | Treinamento `6` cenários do Contrato v2.0, OOT `2023`, TreeSHAP, campeão `C5` (`enem.pkl`) & Seção 9 (`06`) | ✅ Concluída | `2c40039` *(MLflow)*, `ab00562` *(NB06+C5)*, `8ca8fc6` *(Seção 9)* |
 | **5** | API FastAPI (`C5`), métricas Prometheus (`13` painéis Grafana `2A`) & `35/35 PASSED` (`Pytest`/`Ruff`/`Mypy`) | ✅ Concluída | `4df040d` *(API C5)*, `953c0c2` *(Testes/Mon.)* |
-| **6** | Docker multi-stage non-root (`416 MB`), CI/CD GitHub Actions, `frontend/` isolado, ECR push & validação live AWS ECS (`create_ecs=true/false`) | ✅ Concluída | `1f826c6` *(Infra)*, `ffa91f1` *(Docker)*, `a2eaa4a` *(CI/CD)*, `cca7861` *(Frontend)* |
-| **7** | Documentação final & síntese científica para artigo/banca | ⏳ Pendente | `—` |
+| **6** | Docker multi-stage non-root (`416 MB`), CI/CD GitHub Actions, `frontend/` isolado, ECR push & validação live AWS ECS (`create_ecs=true/false`) | ✅ Concluída | `1f826c6` *(Infra)*, `ffa91f1` *(Docker)*, `a2eaa4a` *(CI/CD)*, `cca7861` *(Frontend)*, `6e81223` *(Fix Waiter)* |
+| **7** | Documentação final, guia operacional, limpeza `2A` & nota científica para artigo/banca (`C5`) | ✅ Concluída | `10674f9` |
