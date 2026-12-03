@@ -1,0 +1,279 @@
+name: ENEM Equidade C5 — Quality Gate, Docker Smoke & AWS Deploy
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "src/**"
+      - "tests/**"
+      - "models/**"
+      - "monitoring/**"
+      - "requirements-api.txt"
+      - "pyproject.toml"
+      - "Dockerfile"
+      - ".dockerignore"
+      - ".github/workflows/deploy.yml"
+  pull_request:
+    branches: [main]
+    paths:
+      - "src/**"
+      - "tests/**"
+      - "models/**"
+      - "monitoring/**"
+      - "requirements-api.txt"
+      - "pyproject.toml"
+      - "Dockerfile"
+      - ".dockerignore"
+      - ".github/workflows/deploy.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+env:
+  PYTHON_VERSION: "3.13"
+  AWS_REGION: "us-east-1"
+  ECR_REPOSITORY: "predicao-enem-regressao-api"
+  OFFICIAL_MODEL_SHA256: "45cbece25905770af717583e9118e13ca04f1c5468c6bb50395f27a7405864f1"
+
+jobs:
+  quality-gate-ci:
+    name: Quality Gate (SHA-256 + Ruff + Mypy + Pytest)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout do repositório
+        uses: actions/checkout@v4
+
+      - name: Validar integridade criptográfica SHA-256 de models/enem.pkl
+        run: |
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+
+          expected_ci = os.environ["OFFICIAL_MODEL_SHA256"]
+          model_path = Path("models/enem.pkl")
+          card_path = Path("models/enem_model_card.json")
+
+          digest = hashlib.sha256()
+          with model_path.open("rb") as fh:
+              for chunk in iter(lambda: fh.read(1 << 20), b""):
+                  digest.update(chunk)
+          actual = digest.hexdigest()
+          card_sha = json.loads(card_path.read_text(encoding="utf-8"))["sha256_enem_pkl"]
+
+          assert actual == expected_ci, f"SHA-256 físico ({actual}) != oficial CI ({expected_ci})"
+          assert card_sha == actual, f"SHA-256 do Model Card ({card_sha}) != físico ({actual})"
+          print(f"SHA-256 verificado com sucesso: {actual}")
+          PY
+
+      - name: Configurar uv e Python 3.13
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Instalar dependências enxutas de API e Quality Gate
+        run: |
+          uv venv .venv
+          uv pip install --python .venv/bin/python -r requirements-api.txt pytest httpx pyyaml ruff mypy
+
+      - name: Análise estática (Ruff)
+        run: .venv/bin/ruff check src tests
+
+      - name: Tipagem estrita (Mypy)
+        run: .venv/bin/mypy src/api tests
+
+      - name: Executar suíte de testes Pytest (Contrato C5, Paridade 2A e Stack 2A)
+        run: |
+          .venv/bin/pytest -v | tee pytest_report.txt
+          {
+            echo "## Quality Gate — ENEM Equidade C5"
+            echo "- **SHA-256 \`models/enem.pkl\`:** \`${OFFICIAL_MODEL_SHA256}\`"
+            echo "- **Ruff & Mypy:** Aprovados sem erros"
+            echo ""
+            echo '```text'
+            tail -n 20 pytest_report.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  docker-smoke-test:
+    name: Docker Build & Smoke Test HTTP (Non-Root + Anti-Leakage + 1A)
+    needs: quality-gate-ci
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout do repositório
+        uses: actions/checkout@v4
+
+      - name: Configurar Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Construir imagem Docker Multi-Stage
+        run: docker build -t "${{ env.ECR_REPOSITORY }}:${{ github.sha }}" .
+
+      - name: Subir container não-root e validar endpoints C5
+        run: |
+          docker run -d --name smoke-enem-api -p 8000:8000 \
+            -e MODEL_PATH=/app/models/enem.pkl \
+            -e MODEL_CARD_PATH=/app/models/enem_model_card.json \
+            "${{ env.ECR_REPOSITORY }}:${{ github.sha }}"
+
+          uid_inside="$(docker exec smoke-enem-api id -u)"
+          if [ "$uid_inside" != "1000" ]; then
+            echo "Erro: container rodando como UID $uid_inside em vez de 1000 (appuser)"
+            exit 1
+          fi
+
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8000/health > /tmp/health.json; then
+              break
+            fi
+            sleep 2
+          done
+
+          python3 - <<'PY'
+          import json
+          import os
+          import urllib.error
+          import urllib.request
+
+          expected_sha = os.environ["OFFICIAL_MODEL_SHA256"]
+
+          with urllib.request.urlopen("http://127.0.0.1:8000/health", timeout=5) as r:
+              assert r.status == 200
+              health = json.loads(r.read())
+              assert health["status"] == "healthy"
+              assert health["model_loaded"] is True
+              assert health["artifact_sha256"] == expected_sha
+
+          with urllib.request.urlopen("http://127.0.0.1:8000/info", timeout=5) as r:
+              assert r.status == 200
+              info = json.loads(r.read())
+              assert info["cenario_aprovado"] == "cenario_5_sensibilidade_tp_escola_8"
+              assert len(info["features_ordenadas"]) == 8
+
+          def post_json(path, payload):
+              req = urllib.request.Request(
+                  f"http://127.0.0.1:8000{path}",
+                  data=json.dumps(payload).encode("utf-8"),
+                  headers={"Content-Type": "application/json"},
+                  method="POST",
+              )
+              try:
+                  with urllib.request.urlopen(req, timeout=5) as resp:
+                      return resp.status, json.loads(resp.read())
+              except urllib.error.HTTPError as exc:
+                  return exc.code, json.loads(exc.read())
+
+          base = {
+              "RENDA_PER_CAPITA": 1.5,
+              "Q024": 1,
+              "TP_ANO_CONCLUIU": 0,
+              "TP_LINGUA": 0,
+              "TP_COR_RACA": 3,
+              "Q002": 4,
+              "TP_ENSINO_COD": 1,
+              "TP_ESCOLA": 2,
+          }
+          code, pred = post_json("/predict", base)
+          assert code == 200, (code, pred)
+          assert 300.0 <= pred["target_m4"] <= 900.0
+
+          code_leak, err_leak = post_json("/predict", {**base, "NU_ANO": 2023})
+          assert code_leak == 422, (code_leak, err_leak)
+
+          code_cross, err_cross = post_json(
+              "/predict",
+              {**base, "TP_ENSINO_COD": -9, "TP_ESCOLA": 3},
+          )
+          assert code_cross == 422, (code_cross, err_cross)
+
+          with urllib.request.urlopen("http://127.0.0.1:8000/metrics", timeout=5) as r:
+              assert r.status == 200
+              metrics_txt = r.read().decode("utf-8")
+              assert "enem_api_predictions_total" in metrics_txt
+              assert "enem_api_validation_errors_total" in metrics_txt
+
+          print("Docker Smoke Test C5 aprovado 100%.")
+          PY
+
+      - name: Limpar container temporário de smoke test
+        if: always()
+        run: |
+          docker logs smoke-enem-api || true
+          docker rm -f smoke-enem-api || true
+
+  deploy-aws:
+    name: Deploy ECR & AWS ECS Express Mode (OIDC + FinOps Guard)
+    needs: docker-smoke-test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Verificar presença de Secrets OIDC / ECS (Trava FinOps)
+        id: guards
+        env:
+          HAS_ROLE_INPUT: ${{ secrets.AWS_ROLE_TO_ASSUME != '' }}
+          HAS_ECS_INPUT: ${{ secrets.AWS_ECS_SERVICE_ARN != '' }}
+        run: |
+          echo "has_role=${HAS_ROLE_INPUT}" >> "$GITHUB_OUTPUT"
+          echo "has_ecs=${HAS_ECS_INPUT}" >> "$GITHUB_OUTPUT"
+          if [ "${HAS_ROLE_INPUT}" != "true" ]; then
+            echo "## Deploy AWS Ignorado (Trava FinOps)" >> "$GITHUB_STEP_SUMMARY"
+            echo "Secret \`AWS_ROLE_TO_ASSUME\` não configurado; pipeline encerrado com segurança sem custo em nuvem." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Checkout do repositório
+        if: steps.guards.outputs.has_role == 'true'
+        uses: actions/checkout@v4
+
+      - name: Autenticar na AWS via IAM OIDC (sem chaves estáticas)
+        if: steps.guards.outputs.has_role == 'true'
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_TO_ASSUME }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Login no Amazon ECR isolado
+        if: steps.guards.outputs.has_role == 'true'
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build & Push da imagem para Amazon ECR (${{ env.ECR_REPOSITORY }})
+        if: steps.guards.outputs.has_role == 'true'
+        env:
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          IMAGE_TAG: ${{ github.sha }}
+        run: |
+          IMAGE_SHA="$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG"
+          IMAGE_LATEST="$ECR_REGISTRY/$ECR_REPOSITORY:latest"
+          docker build -t "$IMAGE_SHA" -t "$IMAGE_LATEST" .
+          docker push "$IMAGE_SHA"
+          docker push "$IMAGE_LATEST"
+          echo "image_uri=$IMAGE_SHA" >> "$GITHUB_OUTPUT"
+        id: ecr-push
+
+      - name: Garantir AWS CLI v2 atualizado e atualizar ECS Express Mode (se ativo)
+        if: steps.guards.outputs.has_role == 'true' && steps.guards.outputs.has_ecs == 'true'
+        env:
+          ECS_SERVICE_ARN: ${{ secrets.AWS_ECS_SERVICE_ARN }}
+          IMAGE_URI: ${{ steps.ecr-push.outputs.image_uri }}
+        run: |
+          if ! aws ecs update-express-gateway-service help >/dev/null 2>&1; then
+            curl -fsSL "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o /tmp/awscliv2.zip
+            unzip -q /tmp/awscliv2.zip -d /tmp
+            sudo /tmp/aws/install --update
+          fi
+
+          if aws ecs describe-express-gateway-service --service-arn "$ECS_SERVICE_ARN" >/dev/null 2>&1; then
+            PAYLOAD=$(python3 -c 'import json, os; print(json.dumps({"image": os.environ["IMAGE_URI"], "containerPort": 8000, "environment": [{"name": "MODEL_PATH", "value": "/app/models/enem.pkl"}, {"name": "MODEL_CARD_PATH", "value": "/app/models/enem_model_card.json"}]}))')
+            aws ecs update-express-gateway-service \
+              --service-arn "$ECS_SERVICE_ARN" \
+              --primary-container "$PAYLOAD"
+            echo "Serviço ECS Express Mode atualizado para $IMAGE_URI" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "ECS Express Mode desligado (create_ecs=false); apenas ECR atualizado para $IMAGE_URI." >> "$GITHUB_STEP_SUMMARY"
+          fi
