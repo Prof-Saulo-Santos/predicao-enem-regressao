@@ -1,0 +1,12 @@
+apiVersion: 1
+
+providers:
+  - name: "ENEM Equidade TARGET_M4"
+    orgId: 1
+    folder: "ENEM Equidade TARGET_M4"
+    type: file
+    disableDeletion: false
+    updateIntervalSeconds: 15
+    allowUiUpdates: true
+    options:
+      path: /etc/grafana/provisioning/dashboards

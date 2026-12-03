@@ -1,0 +1,12 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: "enem-equidade-api"
+    metrics_path: "/metrics"
+    static_configs:
+      - targets: ["enem-api:8000"]
+        labels:
+          service: "enem-equidade-api"
+          modelo: "cenario_5_sensibilidade_tp_escola_8"
