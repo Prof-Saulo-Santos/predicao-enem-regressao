@@ -1,0 +1,6 @@
+# Dependências exclusivas do cliente web (Streamlit) — 100% isolado do ambiente de ML/TCC
+streamlit>=1.45.0,<2.0.0
+httpx>=0.28.0,<1.0.0
+pandas>=2.2.0,<4.0.0
+plotly>=6.0.0,<7.0.0
+python-dotenv>=1.0.1,<2.0.0
