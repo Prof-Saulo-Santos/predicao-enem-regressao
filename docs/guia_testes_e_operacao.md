@@ -1,0 +1,156 @@
+# 🧪 Guia Prático — Como Testar a Aplicação (`ENEM Equidade C5`, Front-end & Stack AWS/MLOps)
+
+**Módulos Testados:** [`src/api/`](../src/api/), [`tests/`](../tests/), [`models/enem.pkl`](../models/enem.pkl), [`frontend/`](../frontend/), [`Dockerfile`](../Dockerfile), [`docker-compose.yml`](../docker-compose.yml), [`infra/`](../infra/), [`monitoring/`](../monitoring/), [`.github/workflows/deploy.yml`](../.github/workflows/deploy.yml)  
+**Modelo Ativo:** `cenario_5_sensibilidade_tp_escola_8` (**C5 — 8 features**, `SHA-256 = 45cbece25905770af717583e9118e13ca04f1c5468c6bb50395f27a7405864f1`)
+
+---
+
+## ⚠️ Regra de Ouro Antes de Começar: 2 Terminais e 2 Ambientes Isolados
+
+Este repositório separa integralmente o projeto de ML/MLOps (`.venv/` na raiz) do cliente web Streamlit (`frontend/.venv/` dentro de [`frontend/`](../frontend/)). Além disso, comandos `docker compose` e `terraform -chdir=infra` devem rodar na **pasta raiz**.
+
+| Terminal | Pasta onde deve ficar | Responsabilidade |
+| :--- | :--- | :--- |
+| **Terminal 1 (Raiz)** | `/home/saulo/mba/tcc/predicao-enem-regressao` | Quality Gate (`ruff`/`mypy`/`pytest`), `uvicorn`, `docker compose`, AWS CLI e `terraform` |
+| **Terminal 2 (Front-end)** | `/home/saulo/mba/tcc/predicao-enem-regressao/frontend` | Ambiente virtual próprio (`frontend/.venv`) e execução do cliente Streamlit (`app.py`) |
+
+---
+
+## 1. Quality Gate Automatizado (Local — sem subir servidor)
+
+**Onde rodar:** **Terminal 1** (raiz `/home/saulo/mba/tcc/predicao-enem-regressao`).
+
+Executa lint/imports (`ruff`), tipagem estrita (`mypy`) e os **`35` testes automatizados** cobrindo contrato C5, regras cruzadas `1A` (`TP_ENSINO_COD × TP_ESCOLA × TP_ANO_CONCLUIU`), anti-leakage `extra="forbid"`, métricas Prometheus, paridade estrita com `joblib.load`, monotonicidade sociológica, SLA `< 500 ms` e os `13` painéis do Grafana ([`tests/test_api_contract.py`](../tests/test_api_contract.py) e [`tests/test_model_inference.py`](../tests/test_model_inference.py)):
+
+```bash
+.venv/bin/ruff check src tests
+.venv/bin/mypy src/api tests
+.venv/bin/pytest -v
+```
+
+---
+
+## 2. Teste Rápido Direto no Python (`uvicorn` + Swagger UI)
+
+**Onde rodar:** **Terminal 1** (raiz).
+
+```bash
+.venv/bin/uvicorn src.api.main:app --host 0.0.0.0 --port 8000
+```
+
+* **Swagger UI (testar pelo navegador):** `http://localhost:8000/docs`
+* **Endpoint Prometheus:** `http://localhost:8000/metrics`
+* Pressione `Ctrl + C` antes de subir a stack Docker na porta `:8000`.
+
+---
+
+## 3. Teste Completo Local: API Docker + Prometheus + Grafana (`13` Painéis) + Front-end
+
+### Passo 3.1 — Subir API + Prometheus + Grafana (**Terminal 1 — raiz**)
+
+```bash
+docker compose --profile monitoring up -d --build enem-api prometheus grafana
+```
+
+*(Sobe `predicao-enem-api` em `:8000`, `predicao-enem-prometheus` em `:9090` e `predicao-enem-grafana` em `:3000`. Caso o stack `mlops` com MLflow `:5001` e Postgres `:5433` esteja ativo, ele permanece intacto.)*
+
+### Passo 3.2 — Validar Endpoints C5 via `curl` (**Terminal 1 — raiz**)
+
+1. **Saúde e checksum SHA-256 (`GET /health`):**
+   ```bash
+   curl -s http://localhost:8000/health | python3 -m json.tool
+   ```
+   *(Esperado: `"status": "healthy"`, `"model_loaded": true`, `"artifact_sha256": "45cbece25905770af717583e9118e13ca04f1c5468c6bb50395f27a7405864f1"`.)*
+
+2. **Governança e Model Card (`GET /info`):**
+   ```bash
+   curl -s http://localhost:8000/info | python3 -m json.tool
+   ```
+   *(Esperado: `"cenario_aprovado": "cenario_5_sensibilidade_tp_escola_8"`, `"mlflow_run_id_campeao": "a8454810dd6145e8837dc5c2f00bae62"`.)*
+
+3. **Predição individual C5 (`POST /predict` — Concluinte Ensino Regular, Escola Pública):**
+   ```bash
+   curl -s -X POST http://localhost:8000/predict \
+     -H "Content-Type: application/json" \
+     -d '{"RENDA_PER_CAPITA": 1.5, "Q024": 1, "TP_ANO_CONCLUIU": 0, "TP_LINGUA": 0, "TP_COR_RACA": 3, "Q002": 4, "TP_ENSINO_COD": 1, "TP_ESCOLA": 2}' | python3 -m json.tool
+   ```
+   *(Esperado: `{"target_m4": 541.54, ...}`.)*
+
+4. **Predição vetorial em lote (`POST /predict/batch` — Pública vs. Privada vs. Egresso):**
+   ```bash
+   curl -s -X POST http://localhost:8000/predict/batch \
+     -H "Content-Type: application/json" \
+     -d '{
+       "candidatos": [
+         {"RENDA_PER_CAPITA": 1.5, "Q024": 1, "TP_ANO_CONCLUIU": 0, "TP_LINGUA": 0, "TP_COR_RACA": 3, "Q002": 4, "TP_ENSINO_COD": 1, "TP_ESCOLA": 2},
+         {"RENDA_PER_CAPITA": 1.5, "Q024": 1, "TP_ANO_CONCLUIU": 0, "TP_LINGUA": 0, "TP_COR_RACA": 3, "Q002": 4, "TP_ENSINO_COD": 1, "TP_ESCOLA": 3},
+         {"RENDA_PER_CAPITA": 1.5, "Q024": 1, "TP_ANO_CONCLUIU": 4, "TP_LINGUA": 0, "TP_COR_RACA": 3, "Q002": 4, "TP_ENSINO_COD": -9, "TP_ESCOLA": 1}
+       ]
+     }' | python3 -m json.tool
+   ```
+
+5. **Bloqueio Anti-Leakage (`NU_ANO` $\rightarrow$ `HTTP 422`):**
+   ```bash
+   curl -i -X POST http://localhost:8000/predict \
+     -H "Content-Type: application/json" \
+     -d '{"RENDA_PER_CAPITA": 1.5, "Q024": 1, "TP_ANO_CONCLUIU": 0, "TP_LINGUA": 0, "TP_COR_RACA": 3, "Q002": 4, "TP_ENSINO_COD": 1, "TP_ESCOLA": 2, "NU_ANO": 2023}'
+   ```
+
+6. **Bloqueio Inconsistência Cruzada `1A` (`TP_ENSINO_COD=-9` com `TP_ESCOLA=3` $\rightarrow$ `HTTP 422`):**
+   ```bash
+   curl -i -X POST http://localhost:8000/predict \
+     -H "Content-Type: application/json" \
+     -d '{"RENDA_PER_CAPITA": 1.5, "Q024": 1, "TP_ANO_CONCLUIU": 2, "TP_LINGUA": 0, "TP_COR_RACA": 3, "Q002": 4, "TP_ENSINO_COD": -9, "TP_ESCOLA": 3}'
+   ```
+
+### Passo 3.3 — Abrir o Cliente Web Isolado (**Terminal 2 — pasta `frontend/`**)
+
+```bash
+cd frontend
+# Apenas na 1ª vez (se frontend/.venv ainda não existir):
+uv venv .venv --python 3.13
+uv pip install --python .venv/bin/python -r requirements.txt
+cp .env.example .env
+
+# Para executar:
+source .venv/bin/activate
+streamlit run app.py
+```
+
+No navegador (`http://localhost:8501`), mantenha **`http://localhost:8000`** na barra lateral e dispare consultas pelas abas **Simulador Individual**, **Lote & Drift de Equidade** e **Governança & Guardrails 422**.
+
+### Passo 3.4 — Conferir Prometheus (`:9090`) e Grafana (`:3000`)
+* **Prometheus:** abra `http://localhost:9090/targets` e confirme `enem-equidade-api` em **`UP`**.
+* **Grafana:** entre em `http://localhost:3000` (`admin` / `admin`) $\rightarrow$ **`Dashboards` $\rightarrow$ `ENEM Equidade TARGET_M4` $\rightarrow$ `ENEM Equidade C5 — Observabilidade API & Data Drift`** (`13` painéis, incluindo `TP_ENSINO_COD`, `TP_COR_RACA` e `TP_ESCOLA`).
+
+### Passo 3.5 — Encerrar os Containers Locais
+
+```bash
+docker compose stop enem-api prometheus grafana
+docker compose rm -f enem-api prometheus grafana
+```
+
+*(Esse formato encerra apenas a stack da API/observabilidade, preservando `mlflow-server` e `postgres` caso estejam ligados; se quiser derrubar tudo do Compose, use `docker compose --profile monitoring --profile mlops down`.)*
+
+---
+
+## 4. Teste Controlado na Nuvem AWS (ECS Express Mode + FinOps)
+
+1. **Enviar imagem atualizada para o ECR (caso tenha alterado `src/api/`, `models/` ou `Dockerfile`):**
+   ```bash
+   aws ecr get-login-password --region us-east-1 | \
+     docker login --username AWS --password-stdin 703671922740.dkr.ecr.us-east-1.amazonaws.com
+   docker build -t 703671922740.dkr.ecr.us-east-1.amazonaws.com/predicao-enem-regressao-api:latest .
+   docker push 703671922740.dkr.ecr.us-east-1.amazonaws.com/predicao-enem-regressao-api:latest
+   ```
+2. **Ligar o ECS Express Mode sob demanda (`create_ecs=true`):**
+   ```bash
+   terraform -chdir=infra apply -var="create_ecs=true"
+   terraform -chdir=infra output ecs_service_url
+   ```
+   *(Com `wait_for_steady_state = false` em [`infra/main.tf`](../infra/main.tf#L259), aguarde ~1–2 min até `curl -s <ecs_service_url>/health` retornar `200 healthy` e cole a URL HTTPS na barra lateral do Streamlit em `frontend/`.)*
+3. **Desligamento FinOps obrigatório pós-teste (`create_ecs=false`):**
+   ```bash
+   terraform -chdir=infra apply -var="create_ecs=false"
+   ```
+   *(Não utilize `terraform destroy` entre testes, pois `force_destroy = true` no S3 e `force_delete = true` no ECR apagarão os artefatos DVC, MLflow e imagens.)*
