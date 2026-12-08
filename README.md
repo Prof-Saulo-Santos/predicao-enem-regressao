@@ -34,6 +34,7 @@ Repositório independente derivado pós-banca do TCC de MBA ([`mba-tcc-enem`](ht
 | **Observabilidade (`monitoring/`)** | Endpoint `GET /metrics` (`enem_api_*`) coletado pelo **Prometheus** (`:9090`) + dashboard **Grafana** (`:3000`) com **`13` painéis** (incluindo Data Drift de `TP_ENSINO_COD`, `TP_COR_RACA` e `TP_ESCOLA`) |
 | **IaC, Dados & MLflow Remoto (`infra/`, `.dvc/`)** | **Terraform FinOps** (`S3` privado AES256, `ECR`, `IAM OIDC`, **AWS ECS Express Mode** sob `create_ecs`) + **DVC + S3** + **MLflow 3.17.2** (`PostgreSQL 16 + S3`, Run ID `a8454810dd6145e8837dc5c2f00bae62`) |
 | **Cliente Web Isolado (`frontend/`)** | Aplicação **Streamlit** em pasta própria com **`frontend/.venv/` independente** (`38` pacotes UI/HTTP, zero deps ML), validada localmente e contra endpoint HTTPS da **AWS ECS Express Mode** (`9,76 ms` para lote de `100` alunos) |
+| **Agente RAG/LLM (`hf_rag_space/`)** | Interface **Gradio** desacoplada para **Hugging Face Spaces** (`Prof-Saulo-Santos/agente-tcc-enem-equidade-c5`) usando `SBERT` + `FAISS` + busca híbrida `RRF` + `gemini-2.5-flash` sobre o dossiê completo `C5` (acessada via link externo no `frontend/`) |
 
 > Os metadados completos e o checksum `SHA-256` oficial de [`models/enem.pkl`](models/enem.pkl) (`45cbece25905770af717583e9118e13ca04f1c5468c6bb50395f27a7405864f1`) estão registrados em [`models/enem_model_card.json`](models/enem_model_card.json). A resposta técnica completa à banca está em [`docs/nota_tecnica_equidade_banca.md`](docs/nota_tecnica_equidade_banca.md).
 
@@ -49,6 +50,7 @@ predicao-enem-regressao/
 │   └── processed/                 # Contratos JSON v2.0, ponteiros .dvc e Parquets (armazenados no S3)
 ├── docs/                          # Nota técnica da banca, guia de testes e roteiro mestre com tracker
 ├── frontend/                      # Cliente web Streamlit isolado (possui frontend/.venv próprio; fora do Docker/CI)
+├── hf_rag_space/                  # Agente RAG/LLM isolado (Gradio + FAISS/RRF + Gemini 2.5 Flash no HF Spaces)
 ├── infra/                         # Terraform isolado FinOps (S3, ECR, IAM OIDC e AWS ECS Express Mode)
 ├── media/nb06_figuras/            # 12 figuras científicas (CV, curva de aprendizado, holdout, SHAP e Seção 9)
 ├── models/                        # Campeão C5 (enem.pkl, enem_xgboost.ubj), enem_model_card.json e CSVs
@@ -98,11 +100,15 @@ cp .env.example .env
 streamlit run app.py
 ```
 
+### 4. Agente RAG/LLM Desacoplado (`hf_rag_space/`)
+> Também isolado da imagem Docker da API e do CI, pode ser publicado em [`Prof-Saulo-Santos/agente-tcc-enem-equidade-c5`](https://huggingface.co/spaces/Prof-Saulo-Santos/agente-tcc-enem-equidade-c5) com a secret `GOOGLE_API_KEY` ou testado localmente via [`hf_rag_space/README.md`](hf_rag_space/README.md).
+
 ---
 
 ## 📚 Documentação de Referência
 
 * [`docs/nota_tecnica_equidade_banca.md`](docs/nota_tecnica_equidade_banca.md) — Respostas empíricas às questões da banca, benchmark dos 6 cenários, `TreeSHAP` e auditorias da Seção 9 (`C5`).
+* [`hf_rag_space/knowledge_base/tcc_enem_equidade_c5_completo.md`](hf_rag_space/knowledge_base/tcc_enem_equidade_c5_completo.md) — Dossiê técnico consolidado (`2020–2023`, `C5`, `TreeSHAP`, Seção 9 e MLOps) indexado pelo agente RAG.
 * [`docs/guia_testes_e_operacao.md`](docs/guia_testes_e_operacao.md) — Passo a passo prático (Quality Gate, `curl` C5, Docker/Grafana, `frontend/` e ativação/desligamento FinOps na AWS).
 * [`docs/passo-a-passo-enem-TP_ENSINO.md`](docs/passo-a-passo-enem-TP_ENSINO.md) — Roteiro mestre de continuidade e tracker completo das Etapas 0 a 7.
 * [`AGENT.md`](AGENT.md) — Regras de governança, segurança e histórico das decisões metodológicas.
