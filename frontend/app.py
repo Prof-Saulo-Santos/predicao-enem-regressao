@@ -11,7 +11,12 @@ import plotly.express as px
 import streamlit as st
 from dotenv import load_dotenv
 
-load_dotenv(Path(__file__).resolve().parent / ".env")
+FRONTEND_DIR = Path(__file__).resolve().parent
+load_dotenv(FRONTEND_DIR / ".env")
+
+DEFAULT_HF_RAG_SPACE_URL = "https://huggingface.co/spaces/Prof-Saulo-Santos/agente-tcc-enem-equidade-c5"
+HF_RAG_SPACE_URL = os.getenv("HF_RAG_SPACE_URL", "").strip() or DEFAULT_HF_RAG_SPACE_URL
+KB_PATH = FRONTEND_DIR / "knowledge_base" / "tcc_enem_equidade_c5_completo.md"
 
 st.set_page_config(
     page_title="ENEM Equidade C5 — Cliente Previsão TARGET_M4",
@@ -159,16 +164,39 @@ def main() -> None:
                 st.error(f"Falha ao conectar em `{_limpar_url(api_url)}`: {exc}")
 
         st.divider()
+        st.header("🤖 Assistente RAG do TCC (Hugging Face)")
+        st.link_button(
+            "🔗 Abrir RAG/LLM no Hugging Face",
+            url=HF_RAG_SPACE_URL,
+            help=f"Abre em nova aba o Space oficial do projeto C5: {HF_RAG_SPACE_URL}",
+            width="stretch",
+        )
+        st.caption("Space C5: `Prof-Saulo-Santos/agente-tcc-enem-equidade-c5`")
+
+        kb_bytes = KB_PATH.read_bytes() if KB_PATH.exists() else None
+        if kb_bytes is not None:
+            st.download_button(
+                "📥 Baixar Dossiê C5 (.md)",
+                data=kb_bytes,
+                file_name=KB_PATH.name,
+                mime="text/markdown",
+                key="btn_download_kb_sidebar",
+                width="stretch",
+                help="Arquivo consolidado (C5 / 2020–2023 / TreeSHAP / Seção 9) usado pelo agente RAG.",
+            )
+
+        st.divider()
         st.markdown(
             "**Contrato C5 (8 features):** `RENDA_PER_CAPITA`, `Q024`, `TP_ANO_CONCLUIU`, "
             "`TP_LINGUA`, `TP_COR_RACA`, `Q002`, `TP_ENSINO_COD`, `TP_ESCOLA`."
         )
 
-    tab_simulador, tab_lote, tab_governanca = st.tabs(
+    tab_simulador, tab_lote, tab_governanca, tab_rag = st.tabs(
         [
             "🎯 Simulador Individual & Equidade",
             "🎲 Lote & Drift de Equidade",
             "🛡️ Governança (/info) & Guardrails 422",
+            "📚 Dossiê do TCC & Acesso ao RAG",
         ]
     )
 
@@ -404,6 +432,40 @@ def main() -> None:
                     st.json(err)
                 except Exception as exc:
                     st.error(f"Erro na chamada: {exc}")
+
+    with tab_rag:
+        st.subheader("📚 Base de Conhecimento Unificada (C5) & Assistente RAG Externo")
+        st.write(
+            "Conforme a arquitetura desacoplada do projeto, o agente RAG/LLM permanece hospedado "
+            "no **Hugging Face Spaces** (`hf_rag_space/`), mantendo este cliente Streamlit enxuto "
+            "e independente da API de inferência do XGBoost."
+        )
+
+        c_link, c_dl = st.columns(2)
+        with c_link:
+            st.link_button(
+                "🚀 Acessar Assistente RAG/LLM no Hugging Face",
+                url=HF_RAG_SPACE_URL,
+                type="primary",
+                help=f"Abre em nova aba o Space oficial do projeto C5: {HF_RAG_SPACE_URL}",
+                width="stretch",
+            )
+            st.caption(f"URL configurada: `{HF_RAG_SPACE_URL}`")
+        with c_dl:
+            if kb_bytes is not None:
+                st.download_button(
+                    f"📥 Baixar `{KB_PATH.name}` para o RAG",
+                    data=kb_bytes,
+                    file_name=KB_PATH.name,
+                    mime="text/markdown",
+                    key="btn_download_kb_tab",
+                    width="stretch",
+                )
+
+        if KB_PATH.exists():
+            kb_text = KB_PATH.read_text(encoding="utf-8")
+            with st.expander(f"📖 Pré-visualizar `frontend/knowledge_base/{KB_PATH.name}`"):
+                st.markdown(kb_text)
 
 
 if __name__ == "__main__":
