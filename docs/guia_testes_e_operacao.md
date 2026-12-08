@@ -149,8 +149,15 @@ docker compose rm -f enem-api prometheus grafana
    terraform -chdir=infra output ecs_service_url
    ```
    *(Com `wait_for_steady_state = false` em [`infra/main.tf`](../infra/main.tf#L259), aguarde ~1–2 min até `curl -s <ecs_service_url>/health` retornar `200 healthy` e cole a URL HTTPS na barra lateral do Streamlit em `frontend/`.)*
-3. **Desligamento FinOps obrigatório pós-teste (`create_ecs=false`):**
+3. *(Opcional)* **Conectar Prometheus e Grafana locais à AWS:** em [`monitoring/prometheus/prometheus.yml`](../monitoring/prometheus/prometheus.yml), descomente o bloco `enem-api-aws-ecs`, substitua `SEU-SERVICO.ecs.us-east-1.on.aws` pelo domínio de `ecs_service_url` (**sem `https://`**) e rode:
    ```bash
+   docker compose --profile monitoring up -d --no-deps prometheus grafana
+   docker compose --profile monitoring restart prometheus
+   ```
+4. **Desligamento FinOps obrigatório pós-teste (`create_ecs=false`):**
+   *(Se descomentou `enem-api-aws-ecs` no passo 3, recomente-o no `prometheus.yml` e derrube `prometheus`/`grafana` antes ou depois.)*
+   ```bash
+   docker compose stop prometheus grafana && docker compose rm -f prometheus grafana
    terraform -chdir=infra apply -var="create_ecs=false"
    ```
    *(Não utilize `terraform destroy` entre testes, pois `force_destroy = true` no S3 e `force_delete = true` no ECR apagarão os artefatos DVC, MLflow e imagens.)*
