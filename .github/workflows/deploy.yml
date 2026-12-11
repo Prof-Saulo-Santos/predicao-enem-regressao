@@ -12,6 +12,7 @@ on:
       - "pyproject.toml"
       - "Dockerfile"
       - ".dockerignore"
+      - "frontend/**"
       - ".github/workflows/deploy.yml"
   pull_request:
     branches: [main]
@@ -24,6 +25,7 @@ on:
       - "pyproject.toml"
       - "Dockerfile"
       - ".dockerignore"
+      - "frontend/**"
       - ".github/workflows/deploy.yml"
   workflow_dispatch:
 
@@ -35,6 +37,7 @@ env:
   PYTHON_VERSION: "3.13"
   AWS_REGION: "us-east-1"
   ECR_REPOSITORY: "predicao-enem-regressao-api"
+  FRONTEND_ECR_REPOSITORY: "predicao-enem-regressao-frontend"
   OFFICIAL_MODEL_SHA256: "45cbece25905770af717583e9118e13ca04f1c5468c6bb50395f27a7405864f1"
 
 jobs:
@@ -276,4 +279,141 @@ jobs:
             echo "Serviço ECS Express Mode atualizado para $IMAGE_URI" >> "$GITHUB_STEP_SUMMARY"
           else
             echo "ECS Express Mode desligado (create_ecs=false); apenas ECR atualizado para $IMAGE_URI." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  frontend-smoke-test:
+    name: Frontend Docker Build & Smoke Test (Streamlit 8501 Non-Root)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout do repositório
+        uses: actions/checkout@v4
+
+      - name: Configurar uv e verificar lint de frontend/app.py
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Análise estática (Ruff) no cliente Streamlit
+        run: uvx ruff check frontend/app.py
+
+      - name: Configurar Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Construir imagem Docker isolada do Frontend
+        run: docker build -t "${{ env.FRONTEND_ECR_REPOSITORY }}:${{ github.sha }}" ./frontend
+
+      - name: Subir container não-root e validar healthcheck Streamlit
+        run: |
+          docker run -d --name smoke-enem-frontend -p 8501:8501 \
+            "${{ env.FRONTEND_ECR_REPOSITORY }}:${{ github.sha }}"
+
+          uid_inside="$(docker exec smoke-enem-frontend id -u)"
+          if [ "$uid_inside" != "1000" ]; then
+            echo "Erro: container frontend rodando como UID $uid_inside em vez de 1000 (appuser)"
+            exit 1
+          fi
+
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8501/_stcore/health > /tmp/frontend_health.txt; then
+              break
+            fi
+            sleep 2
+          done
+
+          python3 - <<'PY'
+          import urllib.request
+
+          with urllib.request.urlopen("http://127.0.0.1:8501/_stcore/health", timeout=5) as r:
+              assert r.status == 200
+              body = r.read().decode("utf-8").strip()
+              assert body == "ok", f"Healthcheck inesperado: {body!r}"
+
+          with urllib.request.urlopen("http://127.0.0.1:8501/", timeout=5) as r:
+              assert r.status == 200
+
+          print("Frontend Docker Smoke Test (Streamlit :8501) aprovado 100%.")
+          PY
+
+      - name: Limpar container temporário do Frontend
+        if: always()
+        run: |
+          docker logs smoke-enem-frontend || true
+          docker rm -f smoke-enem-frontend || true
+
+  deploy-frontend-aws:
+    name: Deploy Frontend ECR & AWS ECS Express Mode (OIDC + FinOps Guard)
+    needs: frontend-smoke-test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Verificar presença de Secrets OIDC / ECS Frontend (Trava FinOps)
+        id: guards
+        env:
+          HAS_ROLE_INPUT: ${{ secrets.AWS_ROLE_TO_ASSUME != '' }}
+          HAS_FRONTEND_ECS_INPUT: ${{ secrets.AWS_FRONTEND_ECS_SERVICE_ARN != '' }}
+        run: |
+          echo "has_role=${HAS_ROLE_INPUT}" >> "$GITHUB_OUTPUT"
+          echo "has_frontend_ecs=${HAS_FRONTEND_ECS_INPUT}" >> "$GITHUB_OUTPUT"
+          if [ "${HAS_ROLE_INPUT}" != "true" ]; then
+            echo "## Deploy Frontend AWS Ignorado (Trava FinOps)" >> "$GITHUB_STEP_SUMMARY"
+            echo "Secret \`AWS_ROLE_TO_ASSUME\` não configurado; pipeline encerrado com segurança sem custo em nuvem." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Checkout do repositório
+        if: steps.guards.outputs.has_role == 'true'
+        uses: actions/checkout@v4
+
+      - name: Autenticar na AWS via IAM OIDC (sem chaves estáticas)
+        if: steps.guards.outputs.has_role == 'true'
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_TO_ASSUME }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Login no Amazon ECR isolado
+        if: steps.guards.outputs.has_role == 'true'
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build & Push da imagem Frontend para Amazon ECR (${{ env.FRONTEND_ECR_REPOSITORY }})
+        if: steps.guards.outputs.has_role == 'true'
+        id: ecr-push-frontend
+        env:
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          IMAGE_TAG: ${{ github.sha }}
+        run: |
+          IMAGE_SHA="$ECR_REGISTRY/$FRONTEND_ECR_REPOSITORY:$IMAGE_TAG"
+          IMAGE_LATEST="$ECR_REGISTRY/$FRONTEND_ECR_REPOSITORY:latest"
+          docker build -t "$IMAGE_SHA" -t "$IMAGE_LATEST" ./frontend
+          docker push "$IMAGE_SHA"
+          docker push "$IMAGE_LATEST"
+          echo "image_uri=$IMAGE_SHA" >> "$GITHUB_OUTPUT"
+
+      - name: Garantir AWS CLI v2 atualizado e atualizar Frontend ECS Express Mode (se ativo)
+        if: steps.guards.outputs.has_role == 'true' && steps.guards.outputs.has_frontend_ecs == 'true'
+        env:
+          FRONTEND_ECS_SERVICE_ARN: ${{ secrets.AWS_FRONTEND_ECS_SERVICE_ARN }}
+          IMAGE_URI: ${{ steps.ecr-push-frontend.outputs.image_uri }}
+        run: |
+          if ! aws ecs update-express-gateway-service help >/dev/null 2>&1; then
+            curl -fsSL "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o /tmp/awscliv2.zip
+            unzip -q /tmp/awscliv2.zip -d /tmp
+            sudo /tmp/aws/install --update
+          fi
+
+          if CURRENT_CONTAINER=$(aws ecs describe-express-gateway-service --service-arn "$FRONTEND_ECS_SERVICE_ARN" --query "service.activeConfigurations[0].primaryContainer" --output json 2>/dev/null); then
+            PAYLOAD=$(CURRENT_CONTAINER="$CURRENT_CONTAINER" python3 -c '
+          import json, os
+          pc = json.loads(os.environ["CURRENT_CONTAINER"])
+          env_vars = pc.get("environment") or []
+          print(json.dumps({"image": os.environ["IMAGE_URI"], "containerPort": 8501, "environment": env_vars}))
+          ')
+            aws ecs update-express-gateway-service \
+              --service-arn "$FRONTEND_ECS_SERVICE_ARN" \
+              --primary-container "$PAYLOAD"
+            echo "Serviço Frontend ECS Express Mode atualizado para $IMAGE_URI" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Frontend ECS Express Mode desligado (create_ecs=false); apenas ECR atualizado para $IMAGE_URI." >> "$GITHUB_STEP_SUMMARY"
           fi
