@@ -57,3 +57,27 @@ variable "ecs_memory" {
   type        = string
   default     = "2048"
 }
+
+variable "frontend_ecr_repository_name" {
+  description = "Nome do repositório privado no Amazon ECR para o cliente Streamlit"
+  type        = string
+  default     = "predicao-enem-regressao-frontend"
+}
+
+variable "frontend_image_tag" {
+  description = "Tag da imagem Docker no Amazon ECR consumida pelo serviço Streamlit"
+  type        = string
+  default     = "latest"
+}
+
+variable "frontend_ecs_cpu" {
+  description = "Unidades de vCPU da task Fargate do Streamlit no ECS Express Mode (256 = 0,25 vCPU)"
+  type        = string
+  default     = "256"
+}
+
+variable "frontend_ecs_memory" {
+  description = "Memória RAM da task Fargate do Streamlit em MiB (512 = 0,5 GB)"
+  type        = string
+  default     = "512"
+}

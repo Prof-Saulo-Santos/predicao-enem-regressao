@@ -47,3 +47,23 @@ output "ecs_service_url" {
     null
   )
 }
+
+output "frontend_ecr_repository_url" {
+  description = "URL do repositório Amazon ECR isolado para imagens Docker do cliente Streamlit"
+  value       = aws_ecr_repository.frontend.repository_url
+}
+
+output "frontend_service_arn" {
+  description = "ARN do serviço AWS ECS Express Mode do cliente Streamlit (disponível quando create_ecs = true)"
+  value       = try(aws_ecs_express_gateway_service.frontend[0].service_arn, null)
+}
+
+output "frontend_service_url" {
+  description = "Endpoint HTTPS público do cliente Streamlit no AWS ECS Express Mode (disponível quando create_ecs = true)"
+  value = try(
+    startswith(aws_ecs_express_gateway_service.frontend[0].ingress_paths[0].endpoint, "https://")
+    ? aws_ecs_express_gateway_service.frontend[0].ingress_paths[0].endpoint
+    : "https://${aws_ecs_express_gateway_service.frontend[0].ingress_paths[0].endpoint}",
+    null
+  )
+}

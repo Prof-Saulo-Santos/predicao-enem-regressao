@@ -13,3 +13,8 @@ create_ecs = false
 image_tag  = "latest"
 ecs_cpu    = "1024"
 ecs_memory = "2048"
+
+frontend_ecr_repository_name = "predicao-enem-regressao-frontend"
+frontend_image_tag           = "latest"
+frontend_ecs_cpu             = "256"
+frontend_ecs_memory          = "512"

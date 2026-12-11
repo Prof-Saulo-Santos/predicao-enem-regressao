@@ -88,6 +88,37 @@ resource "aws_ecr_lifecycle_policy" "api_finops" {
   })
 }
 
+resource "aws_ecr_repository" "frontend" {
+  name                 = var.frontend_ecr_repository_name
+  image_tag_mutability = "MUTABLE"
+  force_delete         = true
+
+  image_scanning_configuration {
+    scan_on_push = true
+  }
+}
+
+resource "aws_ecr_lifecycle_policy" "frontend_finops" {
+  repository = aws_ecr_repository.frontend.name
+
+  policy = jsonencode({
+    rules = [
+      {
+        rulePriority = 1
+        description  = "Manter apenas as 5 imagens mais recentes para controle de custo FinOps"
+        selection = {
+          tagStatus   = "any"
+          countType   = "imageCountMoreThan"
+          countNumber = 5
+        }
+        action = {
+          type = "expire"
+        }
+      }
+    ]
+  })
+}
+
 # ==============================================================================
 # 3. IAM & OIDC — Autenticação temporária sem chaves estáticas para GitHub Actions
 # ==============================================================================
@@ -150,7 +181,10 @@ data "aws_iam_policy_document" "github_actions_permissions" {
       "ecr:PutImage",
       "ecr:UploadLayerPart"
     ]
-    resources = [aws_ecr_repository.api.arn]
+    resources = [
+      aws_ecr_repository.api.arn,
+      aws_ecr_repository.frontend.arn
+    ]
   }
 
   statement {
@@ -278,5 +312,41 @@ resource "aws_ecs_express_gateway_service" "api" {
     auto_scaling_target_value = 70
     min_task_count            = 1
     max_task_count            = 2
+  }
+}
+
+resource "aws_ecs_express_gateway_service" "frontend" {
+  count      = var.create_ecs ? 1 : 0
+  depends_on = [aws_ecs_express_gateway_service.api]
+
+  service_name            = "${var.project_name}-frontend"
+  cluster                 = aws_ecs_cluster.api[0].name
+  execution_role_arn      = aws_iam_role.ecs_execution.arn
+  infrastructure_role_arn = aws_iam_role.ecs_infrastructure.arn
+  cpu                     = var.frontend_ecs_cpu
+  memory                  = var.frontend_ecs_memory
+  health_check_path       = "/_stcore/health"
+  wait_for_steady_state   = false
+
+  primary_container {
+    image          = "${aws_ecr_repository.frontend.repository_url}:${var.frontend_image_tag}"
+    container_port = 8501
+
+    environment {
+      name = "API_URL"
+      value = try(
+        startswith(aws_ecs_express_gateway_service.api[0].ingress_paths[0].endpoint, "https://")
+        ? aws_ecs_express_gateway_service.api[0].ingress_paths[0].endpoint
+        : "https://${aws_ecs_express_gateway_service.api[0].ingress_paths[0].endpoint}",
+        ""
+      )
+    }
+  }
+
+  scaling_target {
+    auto_scaling_metric       = "AVERAGE_CPU"
+    auto_scaling_target_value = 70
+    min_task_count            = 1
+    max_task_count            = 1
   }
 }
