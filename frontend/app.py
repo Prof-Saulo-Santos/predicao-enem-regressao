@@ -75,7 +75,14 @@ ROTULOS_TP_LINGUA = {
 
 
 def _limpar_url(url: str) -> str:
-    return url.strip().rstrip("/")
+    """Normaliza a URL base da API garantindo esquema HTTP/HTTPS válido."""
+    limpa = url.strip().rstrip("/")
+    if not limpa:
+        return ""
+    if not limpa.startswith(("http://", "https://")):
+        esquema = "http://" if limpa.startswith(("localhost", "127.0.0.1")) else "https://"
+        return f"{esquema}{limpa}"
+    return limpa
 
 
 def _requisitar(
@@ -143,7 +150,7 @@ def main() -> None:
 
     with st.sidebar:
         st.header("🔌 Conexão com a API")
-        default_url = os.getenv("API_URL", "http://localhost:8000")
+        default_url = _limpar_url(os.getenv("API_URL", "")) or "http://localhost:8000"
         api_url = st.text_input(
             "URL base da API FastAPI",
             value=default_url,
