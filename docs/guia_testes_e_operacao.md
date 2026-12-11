@@ -136,19 +136,24 @@ docker compose rm -f enem-api prometheus grafana
 
 ## 4. Teste Controlado na Nuvem AWS (ECS Express Mode + FinOps)
 
-1. **Enviar imagem atualizada para o ECR (caso tenha alterado `src/api/`, `models/` ou `Dockerfile`):**
-   ```bash
-   aws ecr get-login-password --region us-east-1 | \
-     docker login --username AWS --password-stdin 703671922740.dkr.ecr.us-east-1.amazonaws.com
-   docker build -t 703671922740.dkr.ecr.us-east-1.amazonaws.com/predicao-enem-regressao-api:latest .
-   docker push 703671922740.dkr.ecr.us-east-1.amazonaws.com/predicao-enem-regressao-api:latest
-   ```
-2. **Ligar o ECS Express Mode sob demanda (`create_ecs=true`):**
+1. **Enviar imagens atualizadas para o ECR (API e/ou Frontend):**
+   * **Via GitHub Actions (recomendado, sem precisar de Docker local):** todo `git push` na branch `main` alterando `src/**`, `models/**`, `Dockerfile` ou `frontend/**` constrói, executa o *smoke test* e envia automaticamente as imagens para `predicao-enem-regressao-api` e `predicao-enem-regressao-frontend` no ECR via OIDC.
+   * **Ou manualmente via Docker local (caso tenha alterado algo sem dar push):**
+     ```bash
+     aws ecr get-login-password --region us-east-1 | \
+       docker login --username AWS --password-stdin 703671922740.dkr.ecr.us-east-1.amazonaws.com
+     docker build -t 703671922740.dkr.ecr.us-east-1.amazonaws.com/predicao-enem-regressao-api:latest .
+     docker push 703671922740.dkr.ecr.us-east-1.amazonaws.com/predicao-enem-regressao-api:latest
+     docker build -t 703671922740.dkr.ecr.us-east-1.amazonaws.com/predicao-enem-regressao-frontend:latest ./frontend
+     docker push 703671922740.dkr.ecr.us-east-1.amazonaws.com/predicao-enem-regressao-frontend:latest
+     ```
+2. **Ligar API + Frontend Streamlit juntos no ECS Express Mode (`create_ecs=true`):**
    ```bash
    terraform -chdir=infra apply -var="create_ecs=true"
    terraform -chdir=infra output ecs_service_url
+   terraform -chdir=infra output frontend_service_url
    ```
-   *(Com `wait_for_steady_state = false` em [`infra/main.tf`](../infra/main.tf#L259), aguarde ~1–2 min até `curl -s <ecs_service_url>/health` retornar `200 healthy` e cole a URL HTTPS na barra lateral do Streamlit em `frontend/`.)*
+   *(Com `wait_for_steady_state = false` em [`infra/main.tf`](../infra/main.tf#L259), aguarde ~1–2 min até `curl -s <ecs_service_url>/health` retornar `200 healthy`. O Terraform injeta automaticamente `API_URL=<ecs_service_url>` no contêiner do Streamlit, permitindo abrir `frontend_service_url` diretamente no navegador sem copiar URLs manualmente — ou, se preferir, usar o Streamlit local em `frontend/`.)*
 3. *(Opcional)* **Conectar Prometheus e Grafana locais à AWS:** em [`monitoring/prometheus/prometheus.yml`](../monitoring/prometheus/prometheus.yml), descomente o bloco `enem-api-aws-ecs`, substitua `SEU-SERVICO.ecs.us-east-1.on.aws` pelo domínio de `ecs_service_url` (**sem `https://`**) e rode:
    ```bash
    docker compose --profile monitoring up -d --no-deps prometheus grafana
@@ -160,4 +165,4 @@ docker compose rm -f enem-api prometheus grafana
    docker compose stop prometheus grafana && docker compose rm -f prometheus grafana
    terraform -chdir=infra apply -var="create_ecs=false"
    ```
-   *(Não utilize `terraform destroy` entre testes, pois `force_destroy = true` no S3 e `force_delete = true` no ECR apagarão os artefatos DVC, MLflow e imagens.)*
+   *(Desliga **ambos** os serviços ECS — API e Streamlit — e o ALB compartilhado, zerando o custo de compute/ALB sem apagar S3, DVC, MLflow nem imagens ECR. Não utilize `terraform destroy` entre testes, pois `force_destroy = true` no S3 e `force_delete = true` nos ECRs apagarão artefatos e imagens.)*
