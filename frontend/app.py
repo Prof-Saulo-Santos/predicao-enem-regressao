@@ -91,10 +91,12 @@ def _requisitar(
     path: str,
     timeout: float,
     payload: Dict[str, Any] | None = None,
+    api_token: str = "",
 ) -> tuple[int, Any]:
     url = f"{_limpar_url(api_url)}{path}"
+    headers = {"X-API-Key": api_token.strip()} if api_token.strip() else None
     with httpx.Client(timeout=timeout) as client:
-        resp = client.request(method=method, url=url, json=payload)
+        resp = client.request(method=method, url=url, json=payload, headers=headers)
     try:
         data = resp.json()
     except Exception:
@@ -187,12 +189,19 @@ def main() -> None:
             value=default_url,
             help="Use http://localhost:8000 localmente ou https://<seu-servico>.ecs.us-east-1.on.aws na AWS.",
         )
+        default_token = os.getenv("API_AUTH_TOKEN", "").strip()
+        api_token = st.text_input(
+            "Token / API Key (opcional)",
+            value=default_token,
+            type="password",
+            help="Preencha apenas se a API estiver protegida com API_AUTH_TOKEN.",
+        )
         default_timeout = int(os.getenv("API_TIMEOUT_SECONDS", "15"))
         timeout = float(st.slider("Timeout HTTP (s)", min_value=5, max_value=60, value=default_timeout))
 
         if st.button("🩺 Verificar Saúde da API (/health)", width="stretch"):
             try:
-                status_code, data = _requisitar("GET", api_url, "/health", timeout)
+                status_code, data = _requisitar("GET", api_url, "/health", timeout, api_token=api_token)
                 if status_code == 200 and data.get("status") == "healthy":
                     st.success(f"API Saudável (HTTP {status_code})")
                 else:
@@ -326,7 +335,14 @@ def main() -> None:
 
         if st.button("🔍 Consultar 1 Aluno (/predict)", type="primary", width="stretch"):
             try:
-                code, res = _requisitar("POST", api_url, "/predict", timeout, payload_unico)
+                code, res = _requisitar(
+                    "POST",
+                    api_url,
+                    "/predict",
+                    timeout,
+                    payload_unico,
+                    api_token=api_token,
+                )
                 if code == 200:
                     nota = float(res["target_m4"])
                     c_a, c_b, c_c = st.columns(3)
@@ -343,6 +359,7 @@ def main() -> None:
                             "/predict/batch",
                             timeout,
                             {"candidatos": [p_pub, p_priv]},
+                            api_token=api_token,
                         )
                         if b_code == 200:
                             n_pub, n_priv = b_res["predicoes"]
@@ -375,6 +392,7 @@ def main() -> None:
                     "/predict/batch",
                     timeout,
                     {"candidatos": candidatos},
+                    api_token=api_token,
                 )
                 if code == 200:
                     df_lote = pd.DataFrame(candidatos)
@@ -418,7 +436,7 @@ def main() -> None:
         st.subheader("Metadados de Governança & Model Card (`GET /info`)")
         if st.button("🔄 Atualizar Dados de Governança da API", width="stretch"):
             try:
-                code, info = _requisitar("GET", api_url, "/info", timeout)
+                code, info = _requisitar("GET", api_url, "/info", timeout, api_token=api_token)
                 if code == 200:
                     c1, c2, c3 = st.columns(3)
                     c1.metric("Cenário Campeão", info["cenario_aprovado"])
@@ -451,7 +469,14 @@ def main() -> None:
         with b1:
             if st.button("🚫 Testar Bloqueio Anti-Leakage (NU_ANO=2023)", width="stretch"):
                 try:
-                    code, err = _requisitar("POST", api_url, "/predict", timeout, {**base_ok, "NU_ANO": 2023})
+                    code, err = _requisitar(
+                        "POST",
+                        api_url,
+                        "/predict",
+                        timeout,
+                        {**base_ok, "NU_ANO": 2023},
+                        api_token=api_token,
+                    )
                     st.warning(f"Status retornado: HTTP {code} (esperado 422)")
                     st.json(err)
                 except Exception as exc:
@@ -465,6 +490,7 @@ def main() -> None:
                         "/predict",
                         timeout,
                         {**base_ok, "TP_ENSINO_COD": -9, "TP_ESCOLA": 3},
+                        api_token=api_token,
                     )
                     st.warning(f"Status retornado: HTTP {code} (esperado 422)")
                     st.json(err)

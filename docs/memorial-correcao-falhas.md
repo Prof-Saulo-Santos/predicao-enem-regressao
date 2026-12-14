@@ -16,7 +16,7 @@ Este memorial registra cronologicamente todas as correções planejadas em [anal
 | **F06** | Fase 2 | Backend remoto S3 para `tfstate` e separação de stacks (`prevent_destroy`) | ✅ Concluída | `14/12/2026` |
 | **F09** | Fase 2 | ECR `IMMUTABLE`, retenção de 15 imagens e remoção de drift `:latest` | ✅ Concluída | `14/12/2026` |
 | **F11** | Fase 2 | Menor privilégio IAM (ARNs específicos) na role OIDC do GitHub Actions | ✅ Concluída | `14/12/2026` |
-| **F04** | Fase 3 | Hardening de borda (WAF, auth, `/metrics` privado, Service Connect, CORS/XSRF) | ⏳ Pendente | — |
+| **F04** | Fase 3 | Hardening de borda (WAF, auth, `/metrics` privado, Service Connect, CORS/XSRF) | ✅ Concluída | `14/12/2026` |
 | **F07** | Fase 3 | Parametrização `min_task_count` para redundância real Multi-AZ | ⏳ Pendente | — |
 | **F08** | Fase 3 | Calibração de RAM e *Auto Scaling* complementar para lotes de 10.000 linhas | ⏳ Pendente | — |
 | **F10** | Fase 4 | Backup automatizado `pg_dump` do MLflow para S3 / módulo RDS | ⏳ Pendente | — |
@@ -899,3 +899,101 @@ locals {
 ##### Validação Executada
 * `terraform -chdir=infra fmt -check -recursive` e `terraform -chdir=infra validate` — `Success! The configuration is valid.`
 * `.venv/bin/pytest -v` — **`44 passed`** (`100%`).
+
+---
+
+### Fase 3 — Segurança de Borda, Hardening de Aplicação e Rede Privada
+
+#### Correção F04 — Hardening de borda (`API_AUTH_TOKEN`, `/metrics` e `/docs` protegidos, *rate limit*, XSRF/CORS e WAFv2 + sub-rede privada opcional)
+
+* **Arquivos alterados:** [`src/api/main.py`](../src/api/main.py), [`tests/test_api_contract.py`](../tests/test_api_contract.py), [`frontend/Dockerfile`](../frontend/Dockerfile), [`frontend/app.py`](../frontend/app.py), [`frontend/.env.example`](../frontend/.env.example), [`infra/main.tf`](../infra/main.tf), [`infra/variables.tf`](../infra/variables.tf), [`infra/outputs.tf`](../infra/outputs.tf), [`infra/terraform.tfvars.example`](../infra/terraform.tfvars.example)
+
+##### O que tínhamos antes da alteração
+1. **Endpoints totalmente abertos na borda:** `/predict`, `/predict/batch`, `/info`, `/docs` e `/metrics` não possuíam autenticação por token, bloqueio configurável de métricas/docs nem limitação de taxa (*rate limiting*) contra abuso de lotes de 10.000 linhas.
+2. **Streamlit permissivo:** `frontend/Dockerfile` executava com `--server.enableCORS=false --server.enableXsrfProtection=false`, e `frontend/app.py` não suportava envio de token de autenticação.
+3. **Infraestrutura Terraform:** `aws_ecs_express_gateway_service` não aceitava sub-redes privadas/SGs parametrizados (`network_configuration`) nem havia definição de AWS WAFv2 com *rate-based rule*.
+
+##### Trecho de código do arquivo original
+
+`frontend/Dockerfile` (linha 49 antes da alteração):
+```dockerfile
+CMD ["streamlit", "run", "app.py", "--server.port=8501", "--server.address=0.0.0.0", "--server.headless=true", "--server.enableCORS=false", "--server.enableXsrfProtection=false"]
+```
+
+`src/api/main.py` (antes da alteração): apenas o middleware `prometheus_http_middleware`, sem camada de autenticação, bloqueio `/metrics`/`/docs` nem *rate limiting*.
+
+##### Trecho de código alterado
+
+`src/api/main.py` (novo middleware `security_edge_middleware`, linhas 131–179):
+```python
+@app.middleware("http")
+async def security_edge_middleware(
+    request: Request,
+    call_next: Callable[[Request], Awaitable[Response]],
+) -> Response:
+    """Aplica controles de borda: proteção /metrics e /docs, auth token e rate limit."""
+    path = request.url.path
+
+    if path == "/metrics" and _is_truthy("DISABLE_PUBLIC_METRICS", "false"):
+        return JSONResponse(status_code=403, content={"detail": "..."})
+
+    if path in _DOCS_PATHS and not _is_truthy("EXPOSE_PUBLIC_DOCS", "true"):
+        return JSONResponse(status_code=404, content={"detail": "..."})
+
+    expected_token = os.getenv("API_AUTH_TOKEN", "").strip()
+    if expected_token and path in _AUTH_PROTECTED_PATHS:
+        provided = _extract_provided_token(request)
+        if not provided or not secrets.compare_digest(provided, expected_token):
+            return JSONResponse(status_code=401, content={"detail": "..."}, headers={"WWW-Authenticate": "Bearer"})
+
+    if limit_rpm > 0 and path in _RATE_LIMITED_PATHS:
+        if not _check_rate_limit(_extract_client_ip(request), limit_rpm):
+            return JSONResponse(status_code=429, content={"detail": "..."}, headers={"Retry-After": "60"})
+
+    return await call_next(request)
+```
+
+`frontend/Dockerfile` (linha 49 após a alteração):
+```dockerfile
+CMD ["streamlit", "run", "app.py", "--server.port=8501", "--server.address=0.0.0.0", "--server.headless=true", "--server.enableCORS=true", "--server.enableXsrfProtection=true"]
+```
+
+`infra/main.tf` (linhas 342–347, 562–607 — `network_configuration` opcional e AWS WAFv2 opt-in):
+```hcl
+  network_configuration = length(var.ecs_subnet_ids) > 0 ? [
+    {
+      subnets         = toset(var.ecs_subnet_ids)
+      security_groups = toset(var.ecs_security_group_ids)
+    }
+  ] : null
+
+resource "aws_wafv2_web_acl" "api_edge" {
+  count = var.enable_waf ? 1 : 0
+  name  = "${var.project_name}-edge-waf"
+  scope = "REGIONAL"
+  ...
+  rule {
+    name     = "RateLimitPerIP"
+    priority = 1
+    action { block {} }
+    statement {
+      rate_based_statement {
+        limit              = var.waf_rate_limit_per_5min
+        aggregate_key_type = "IP"
+      }
+    }
+    ...
+  }
+}
+```
+
+##### Como ficou após a alteração
+1. **Proteção de borda em camadas (compatível com ECS Express Mode e FinOps):** a API FastAPI agora suporta autenticação em tempo constante (`secrets.compare_digest` via `X-API-Key` ou `Authorization: Bearer`) preservando `/health` aberto ao ALB, bloqueio configurável de `/metrics` (`HTTP 403`) e `/docs` (`HTTP 404`), e *rate limiting* por IP (`HTTP 429`).
+2. **Hardening do Frontend:** reativados `enableCORS=true` e `enableXsrfProtection=true` no container Streamlit, com suporte integrado a `API_AUTH_TOKEN` via variável de ambiente (injetada pelo Terraform quando configurada) ou campo mascarado na barra lateral.
+3. **Rede Privada e WAFv2 opt-in no Terraform:** adicionadas variáveis para `ecs_subnet_ids`/`ecs_security_group_ids`, `api_auth_token` (`sensitive = true`), `api_rate_limit_rpm` (`120` no ECS) e recurso `aws_wafv2_web_acl` (`enable_waf = false` por padrão FinOps).
+
+##### Validação Executada
+* `terraform -chdir=infra fmt -check -recursive` e `terraform -chdir=infra validate` — `Success! The configuration is valid.`
+* `.venv/bin/ruff check src tests scripts/verify_ecs_express_deploy.py frontend/app.py` e `.venv/bin/mypy src/api tests scripts/verify_ecs_express_deploy.py` — limpos (`10 source files`).
+* `frontend/.venv/bin/python` — envio de header `X-API-Key` validado em `_requisitar` (`frontend _requisitar X-API-Key OK`).
+* `.venv/bin/pytest -v` — **`45 passed`** (`100%`, incluindo `test_hardening_borda_auth_metrics_docs_e_rate_limit`).

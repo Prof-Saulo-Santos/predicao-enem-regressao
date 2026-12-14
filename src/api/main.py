@@ -5,14 +5,18 @@ para inferência pontual, inferência em lote, auditoria de saúde, metadados de
 governança (Model Card) e métricas Prometheus (/metrics).
 """
 
+import os
+import secrets
 import time
+from collections import defaultdict, deque
 from contextlib import asynccontextmanager
-from typing import AsyncGenerator, Awaitable, Callable
+from threading import Lock
+from typing import AsyncGenerator, Awaitable, Callable, Deque, Dict
 
 from fastapi import FastAPI, HTTPException, Request, Response, status
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 
 from src.api.metrics import (
     record_http_request,
@@ -32,6 +36,59 @@ from src.api.schemas import (
 )
 
 MODEL_VERSION_TAG = "enem_equidade_tp_ensino_producao:v1"
+
+_DOCS_PATHS = {"/", "/docs", "/docs/oauth2-redirect", "/redoc", "/openapi.json"}
+_AUTH_PROTECTED_PATHS = {"/predict", "/predict/batch", "/info", "/metrics"}
+_RATE_LIMITED_PATHS = {"/predict", "/predict/batch"}
+
+_RATE_LOCK = Lock()
+_RATE_WINDOWS: Dict[str, Deque[float]] = defaultdict(deque)
+
+
+def reset_rate_limit_state() -> None:
+    """Limpa janelas de rate limit em memória (útil para isolamento de testes)."""
+    with _RATE_LOCK:
+        _RATE_WINDOWS.clear()
+
+
+def _is_truthy(env_name: str, default: str) -> bool:
+    """Interpreta flags booleanas de ambiente com valor padrão explícito."""
+    return os.getenv(env_name, default).strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _extract_client_ip(request: Request) -> str:
+    """Extrai IP do cliente considerando X-Forwarded-For do ALB."""
+    forwarded = request.headers.get("x-forwarded-for", "").strip()
+    if forwarded:
+        return forwarded.split(",")[0].strip()
+    if request.client and request.client.host:
+        return request.client.host
+    return "unknown"
+
+
+def _check_rate_limit(client_ip: str, limit_rpm: int) -> bool:
+    """Aplica janela deslizante de 60s por IP retornando True se permitido."""
+    now = time.monotonic()
+    cutoff = now - 60.0
+    with _RATE_LOCK:
+        bucket = _RATE_WINDOWS[client_ip]
+        while bucket and bucket[0] <= cutoff:
+            bucket.popleft()
+        if len(bucket) >= limit_rpm:
+            return False
+        bucket.append(now)
+        return True
+
+
+def _extract_provided_token(request: Request) -> str:
+    """Extrai credencial do header X-API-Key ou Authorization Bearer."""
+    api_key = request.headers.get("x-api-key", "").strip()
+    if api_key:
+        return api_key
+    auth_header = request.headers.get("authorization", "").strip()
+    if auth_header.lower().startswith("bearer "):
+        return auth_header[7:].strip()
+    return ""
 
 
 @asynccontextmanager
@@ -69,6 +126,54 @@ app = FastAPI(
     docs_url="/docs",
     redoc_url="/redoc",
 )
+
+
+@app.middleware("http")
+async def security_edge_middleware(
+    request: Request,
+    call_next: Callable[[Request], Awaitable[Response]],
+) -> Response:
+    """Aplica controles de borda: proteção /metrics e /docs, auth token e rate limit."""
+    path = request.url.path
+
+    if path == "/metrics" and _is_truthy("DISABLE_PUBLIC_METRICS", "false"):
+        return JSONResponse(
+            status_code=status.HTTP_403_FORBIDDEN,
+            content={"detail": "Endpoint /metrics desabilitado na borda pública."},
+        )
+
+    if path in _DOCS_PATHS and not _is_truthy("EXPOSE_PUBLIC_DOCS", "true"):
+        return JSONResponse(
+            status_code=status.HTTP_404_NOT_FOUND,
+            content={"detail": "Documentação interativa desabilitada neste ambiente."},
+        )
+
+    expected_token = os.getenv("API_AUTH_TOKEN", "").strip()
+    if expected_token and path in _AUTH_PROTECTED_PATHS:
+        provided = _extract_provided_token(request)
+        if not provided or not secrets.compare_digest(provided, expected_token):
+            return JSONResponse(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                content={"detail": "Token de autenticação ausente ou inválido."},
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+
+    raw_rpm = os.getenv("RATE_LIMIT_RPM", "0").strip()
+    try:
+        limit_rpm = int(raw_rpm)
+    except ValueError:
+        limit_rpm = 0
+
+    if limit_rpm > 0 and path in _RATE_LIMITED_PATHS:
+        client_ip = _extract_client_ip(request)
+        if not _check_rate_limit(client_ip, limit_rpm):
+            return JSONResponse(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                content={"detail": "Limite de requisições por minuto excedido."},
+                headers={"Retry-After": "60"},
+            )
+
+    return await call_next(request)
 
 
 @app.middleware("http")

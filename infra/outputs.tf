@@ -77,3 +77,8 @@ output "amp_workspace_endpoint" {
   description = "Endpoint do workspace Amazon Managed Service for Prometheus (disponível quando enable_managed_prometheus = true)"
   value       = try(aws_prometheus_workspace.observability[0].prometheus_endpoint, null)
 }
+
+output "waf_web_acl_arn" {
+  description = "ARN do AWS WAFv2 WebACL regional (disponível quando enable_waf = true)"
+  value       = try(aws_wafv2_web_acl.api_edge[0].arn, null)
+}

@@ -339,6 +339,13 @@ resource "aws_ecs_express_gateway_service" "api" {
   health_check_path       = "/health"
   wait_for_steady_state   = false # Evita erro ListServiceDeployments (>3 meses) do waiter AWS v6.74.0
 
+  network_configuration = length(var.ecs_subnet_ids) > 0 ? [
+    {
+      subnets         = toset(var.ecs_subnet_ids)
+      security_groups = toset(var.ecs_security_group_ids)
+    }
+  ] : null
+
   primary_container {
     image          = "${aws_ecr_repository.api.repository_url}:${var.image_tag}"
     container_port = 8000
@@ -372,6 +379,26 @@ resource "aws_ecs_express_gateway_service" "api" {
       name  = "CLOUDWATCH_EMF_ENVIRONMENT"
       value = "aws-ecs-express"
     }
+
+    environment {
+      name  = "API_AUTH_TOKEN"
+      value = var.api_auth_token
+    }
+
+    environment {
+      name  = "DISABLE_PUBLIC_METRICS"
+      value = var.disable_public_metrics ? "true" : "false"
+    }
+
+    environment {
+      name  = "EXPOSE_PUBLIC_DOCS"
+      value = var.expose_public_docs ? "true" : "false"
+    }
+
+    environment {
+      name  = "RATE_LIMIT_RPM"
+      value = tostring(var.api_rate_limit_rpm)
+    }
   }
 
   scaling_target {
@@ -400,6 +427,13 @@ resource "aws_ecs_express_gateway_service" "frontend" {
   health_check_path       = "/_stcore/health"
   wait_for_steady_state   = false
 
+  network_configuration = length(var.ecs_subnet_ids) > 0 ? [
+    {
+      subnets         = toset(var.ecs_subnet_ids)
+      security_groups = toset(var.ecs_security_group_ids)
+    }
+  ] : null
+
   primary_container {
     image          = "${aws_ecr_repository.frontend.repository_url}:${var.frontend_image_tag}"
     container_port = 8501
@@ -412,6 +446,11 @@ resource "aws_ecs_express_gateway_service" "frontend" {
         : "https://${aws_ecs_express_gateway_service.api[0].ingress_paths[0].endpoint}",
         ""
       )
+    }
+
+    environment {
+      name  = "API_AUTH_TOKEN"
+      value = var.api_auth_token
     }
   }
 
@@ -515,4 +554,54 @@ resource "aws_prometheus_workspace" "observability" {
   count = var.enable_managed_prometheus ? 1 : 0
 
   alias = "${var.project_name}-amp"
+}
+
+# ==============================================================================
+# 6. PROTEÇÃO DE BORDA AWS WAFv2 (FinOps / Produção opt-in)
+# ==============================================================================
+resource "aws_wafv2_web_acl" "api_edge" {
+  count = var.enable_waf ? 1 : 0
+
+  name        = "${var.project_name}-edge-waf"
+  description = "Proteção regional com Rate Limiting por IP para a API ENEM Equidade C5"
+  scope       = "REGIONAL"
+
+  default_action {
+    allow {}
+  }
+
+  rule {
+    name     = "RateLimitPerIP"
+    priority = 1
+
+    action {
+      block {}
+    }
+
+    statement {
+      rate_based_statement {
+        limit              = var.waf_rate_limit_per_5min
+        aggregate_key_type = "IP"
+      }
+    }
+
+    visibility_config {
+      cloudwatch_metrics_enabled = true
+      metric_name                = "${var.project_name}-rate-limit-ip"
+      sampled_requests_enabled   = true
+    }
+  }
+
+  visibility_config {
+    cloudwatch_metrics_enabled = true
+    metric_name                = "${var.project_name}-edge-waf"
+    sampled_requests_enabled   = true
+  }
+}
+
+resource "aws_wafv2_web_acl_association" "api_edge" {
+  count = (var.enable_waf && var.waf_target_resource_arn != "") ? 1 : 0
+
+  resource_arn = var.waf_target_resource_arn
+  web_acl_arn  = aws_wafv2_web_acl.api_edge[0].arn
 }

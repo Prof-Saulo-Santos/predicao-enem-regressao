@@ -9,7 +9,7 @@ from typing import Any, Dict
 import pytest
 from fastapi.testclient import TestClient
 
-from src.api.main import MODEL_VERSION_TAG, app
+from src.api.main import MODEL_VERSION_TAG, app, reset_rate_limit_state
 from src.api.model_loader import ModelManager
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -382,3 +382,88 @@ def test_cloudwatch_emf_desabilitado_por_padrao_e_emite_json_quando_ativo(
     validacao_422 = next(ev for ev in eventos if "ValidationErrors422" in ev)
     assert validacao_422["ValidationErrors422"] == 1
     assert validacao_422["ErrorType"] == "extra_forbidden"
+
+
+def test_hardening_borda_auth_metrics_docs_e_rate_limit(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Valida controles opcionais de borda: 401 auth, 403 /metrics, 404 /docs e 429 rate limit."""
+    reset_rate_limit_state()
+    try:
+        # 1. Bloqueio de /metrics e /docs quando configurados
+        monkeypatch.setenv("DISABLE_PUBLIC_METRICS", "true")
+        assert client.get("/metrics").status_code == 403
+        monkeypatch.delenv("DISABLE_PUBLIC_METRICS", raising=False)
+
+        monkeypatch.setenv("EXPOSE_PUBLIC_DOCS", "false")
+        assert client.get("/docs").status_code == 404
+        assert client.get("/", follow_redirects=False).status_code == 404
+        monkeypatch.delenv("EXPOSE_PUBLIC_DOCS", raising=False)
+
+        # 2. Autenticação por API_AUTH_TOKEN mantendo /health aberto ao ALB
+        monkeypatch.setenv("API_AUTH_TOKEN", "segredo-banca-tcc")
+        assert client.get("/health").status_code == 200
+        assert client.post("/predict", json=_payload_concluinte()).status_code == 401
+        assert (
+            client.post(
+                "/predict",
+                json=_payload_concluinte(),
+                headers={"X-API-Key": "token-invalido"},
+            ).status_code
+            == 401
+        )
+        assert (
+            client.post(
+                "/predict",
+                json=_payload_concluinte(),
+                headers={"X-API-Key": "segredo-banca-tcc"},
+            ).status_code
+            == 200
+        )
+        assert (
+            client.get(
+                "/info",
+                headers={"Authorization": "Bearer segredo-banca-tcc"},
+            ).status_code
+            == 200
+        )
+        monkeypatch.delenv("API_AUTH_TOKEN", raising=False)
+
+        # 3. Rate limit por IP com janela deslizante
+        monkeypatch.setenv("RATE_LIMIT_RPM", "2")
+        assert (
+            client.post(
+                "/predict",
+                json=_payload_concluinte(),
+                headers={"X-Forwarded-For": "198.51.100.10"},
+            ).status_code
+            == 200
+        )
+        assert (
+            client.post(
+                "/predict",
+                json=_payload_concluinte(),
+                headers={"X-Forwarded-For": "198.51.100.10"},
+            ).status_code
+            == 200
+        )
+        resp_429 = client.post(
+            "/predict",
+            json=_payload_concluinte(),
+            headers={"X-Forwarded-For": "198.51.100.10"},
+        )
+        assert resp_429.status_code == 429
+        assert resp_429.headers.get("retry-after") == "60"
+
+        # Outro IP não é bloqueado
+        assert (
+            client.post(
+                "/predict",
+                json=_payload_concluinte(),
+                headers={"X-Forwarded-For": "198.51.100.11"},
+            ).status_code
+            == 200
+        )
+    finally:
+        reset_rate_limit_state()

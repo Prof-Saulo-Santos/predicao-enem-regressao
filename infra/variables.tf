@@ -105,3 +105,58 @@ variable "observability_alert_email" {
   type        = string
   default     = ""
 }
+
+variable "api_auth_token" {
+  description = "Token secreto opcional (API_AUTH_TOKEN) exigido pela API FastAPI e injetado no Streamlit"
+  type        = string
+  default     = ""
+  sensitive   = true
+}
+
+variable "disable_public_metrics" {
+  description = "Quando true, bloqueia GET /metrics com HTTP 403 na borda (use com CloudWatch EMF ativo)"
+  type        = bool
+  default     = false
+}
+
+variable "expose_public_docs" {
+  description = "Controla exposição pública de /docs, /redoc e /openapi.json na API FastAPI"
+  type        = bool
+  default     = true
+}
+
+variable "api_rate_limit_rpm" {
+  description = "Limite de requisições por minuto por IP em /predict* (0 desabilita)"
+  type        = number
+  default     = 120
+}
+
+variable "ecs_subnet_ids" {
+  description = "Lista opcional de IDs de sub-redes privadas para isolamento das tasks Fargate no ECS Express Mode"
+  type        = list(string)
+  default     = []
+}
+
+variable "ecs_security_group_ids" {
+  description = "Lista opcional de Security Groups para o network_configuration das tasks ECS"
+  type        = list(string)
+  default     = []
+}
+
+variable "enable_waf" {
+  description = "Habilita AWS WAFv2 WebACL regional com Rate Limiting por IP (manter false fora de produção)"
+  type        = bool
+  default     = false
+}
+
+variable "waf_rate_limit_per_5min" {
+  description = "Limite de requisições por IP a cada 5 minutos na regra RateLimitPerIP do AWS WAFv2"
+  type        = number
+  default     = 500
+}
+
+variable "waf_target_resource_arn" {
+  description = "ARN opcional de ALB/API Gateway frontal para associar automaticamente ao AWS WAFv2"
+  type        = string
+  default     = ""
+}

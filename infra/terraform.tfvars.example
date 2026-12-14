@@ -25,3 +25,12 @@ enable_cloud_observability = false
 enable_managed_prometheus  = false
 cloudwatch_emf_namespace   = "ENEM/EquidadeAPI"
 # observability_alert_email = "seu-email@dominio.com"
+
+# Estágio 4 (Hardening de Borda em Produção): manter valores permissivos ou false no FinOps local
+# api_auth_token         = "gere-um-token-forte-aleatorio"
+disable_public_metrics = false
+expose_public_docs     = true
+api_rate_limit_rpm     = 120
+enable_waf             = false
+# ecs_subnet_ids         = ["subnet-privada-az1", "subnet-privada-az2"]
+# ecs_security_group_ids = ["sg-ecs-tasks"]
