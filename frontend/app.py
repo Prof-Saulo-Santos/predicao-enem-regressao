@@ -102,6 +102,37 @@ def _requisitar(
     return resp.status_code, data
 
 
+def _verificar_space_rag(
+    space_url: str,
+    timeout: float = 5.0,
+) -> tuple[bool, int | None, str]:
+    """Verifica disponibilidade do Hugging Face Space sem bloquear a predição."""
+    url_limpa = _limpar_url(space_url)
+    if not url_limpa:
+        return False, None, "URL do Hugging Face Space não configurada."
+    try:
+        with httpx.Client(timeout=timeout, follow_redirects=True) as client:
+            resp = client.get(url_limpa)
+        if resp.status_code < 400:
+            return (
+                True,
+                resp.status_code,
+                "Space acessível. No plano gratuito pode haver alguns segundos de "
+                "cold start caso estivesse hibernando.",
+            )
+        return (
+            False,
+            resp.status_code,
+            f"Space retornou HTTP {resp.status_code}. A API e o simulador seguem operacionais.",
+        )
+    except Exception as exc:
+        return (
+            False,
+            None,
+            f"Space indisponível ou em timeout ({exc}). Baixe o Dossiê C5 (.md) ao lado.",
+        )
+
+
 def _gerar_lote_sintetico_c5(n: int) -> List[Dict[str, Any]]:
     """Gera amostra sintética diversa respeitando rigorosamente as invariantes 1A do C5."""
     rng = random.Random(42 + n)
@@ -448,7 +479,7 @@ def main() -> None:
             "e independente da API de inferência do XGBoost."
         )
 
-        c_link, c_dl = st.columns(2)
+        c_link, c_warm, c_dl = st.columns(3)
         with c_link:
             st.link_button(
                 "🚀 Acessar Assistente RAG/LLM no Hugging Face",
@@ -458,6 +489,18 @@ def main() -> None:
                 width="stretch",
             )
             st.caption(f"URL configurada: `{HF_RAG_SPACE_URL}`")
+        with c_warm:
+            if st.button(
+                "⚡ Verificar / Aquecer Space RAG",
+                key="btn_check_hf_rag",
+                width="stretch",
+                help="Dispara GET rápido para despertar o Space antes da consulta.",
+            ):
+                ok_space, code_space, msg_space = _verificar_space_rag(HF_RAG_SPACE_URL)
+                if ok_space:
+                    st.success(f"HTTP {code_space}: {msg_space}")
+                else:
+                    st.warning(msg_space)
         with c_dl:
             if kb_bytes is not None:
                 st.download_button(
@@ -468,6 +511,12 @@ def main() -> None:
                     key="btn_download_kb_tab",
                     width="stretch",
                 )
+
+        st.info(
+            "Degradação graciosa: o Hugging Face Spaces gratuito pode hibernar após inatividade "
+            "(cold start). Mesmo que o agente RAG esteja indisponível, o simulador e a API C5 "
+            "na AWS continuam 100% operacionais."
+        )
 
         if KB_PATH.exists():
             kb_text = KB_PATH.read_text(encoding="utf-8")

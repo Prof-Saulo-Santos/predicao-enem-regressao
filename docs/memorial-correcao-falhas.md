@@ -11,7 +11,7 @@ Este memorial registra cronologicamente todas as correções planejadas em [anal
 | **F01** | Fase 1 | Endpoint `/health` retorna HTTP `503` quando modelo está indisponível | ✅ Concluída | `14/12/2026` |
 | **F02** | Fase 1 | Validação criptográfica `SHA-256` em *runtime* e carregamento seguro | ✅ Concluída | `14/12/2026` |
 | **F03** | Fases 1 e 4 | Isolamento de `prometheus.yml` local e observabilidade multi-task | ✅ Concluída | `14/12/2026` |
-| **F12** | Fase 1 | Atualização do diagrama `final.jpg` e proteção contra cold start RAG | ⏳ Pendente | — |
+| **F12** | Fase 1 | Atualização do diagrama `final.jpg` e proteção contra cold start RAG | ✅ Concluída | `14/12/2026` |
 | **F05** | Fase 2 | Verificação pós-deploy HTTPS/SHA-256 no CI/CD (`deploy.yml`) | ⏳ Pendente | — |
 | **F06** | Fase 2 | Backend remoto S3 para `tfstate` e separação de stacks (`prevent_destroy`) | ⏳ Pendente | — |
 | **F09** | Fase 2 | ECR `IMMUTABLE`, retenção de 15 imagens e remoção de drift `:latest` | ⏳ Pendente | — |
@@ -372,3 +372,180 @@ resource "aws_prometheus_workspace" "observability" {
 * `.venv/bin/ruff check src tests` — aprovado (`All checks passed!`).
 * `.venv/bin/mypy src/api tests` — aprovado (`Success: no issues found in 8 source files`).
 * `.venv/bin/pytest -v` — **`39 passed`** (`100%`, incluindo `test_monitoring_stack_prometheus_e_grafana_13_paineis_consistentes` e `test_cloudwatch_emf_desabilitado_por_padrao_e_emite_json_quando_ativo`).
+
+---
+
+#### Correção F12 — Atualização documental da arquitetura (diagrama Mermaid) e proteção contra *cold start* do RAG
+
+* **Arquivos alterados:** [`frontend/app.py`](../frontend/app.py), [`docs/memorial-correcao-falhas.md`](memorial-correcao-falhas.md) *(documentação substitutiva de referência para atualização do slide `final.jpg`)*
+
+##### O que tínhamos antes da alteração
+1. **Desalinhamento do diagrama `final.jpg` frente ao código real:** o diagrama mostrava o Streamlit apenas no computador pessoal (omitindo `aws_ecr_repository.frontend` e `aws_ecs_express_gateway_service.frontend`), rotulava o Model Card como `enem.json` em vez de `enem_model_card.json`, omitia setas do Terraform para a AWS e do PostgreSQL para o MLflow, não representava as IAM Roles do ECS (`ecs_execution` / `ecs_infrastructure`) nem o CloudWatch Logs/EMF e sugeria ligação de API entre o Hugging Face Space e o Streamlit em vez de vínculo externo via navegador.
+2. **Ausência de verificação de *cold start* do Hugging Face Space:** na aba *Dossiê do TCC & Acesso ao RAG* de `frontend/app.py`, existia apenas o botão de link externo (`st.link_button`), sem recurso para despertar/verificar o Space antes da consulta nem aviso explícito de degradação graciosa em caso de hibernação no plano gratuito.
+
+##### Trecho de código do arquivo original
+
+`frontend/app.py` (linhas 443–471 antes da alteração):
+```python
+    with tab_rag:
+        ...
+        c_link, c_dl = st.columns(2)
+        with c_link:
+            st.link_button(
+                "🚀 Acessar Assistente RAG/LLM no Hugging Face",
+                url=HF_RAG_SPACE_URL,
+                type="primary",
+                help=f"Abre em nova aba o Space oficial do projeto C5: {HF_RAG_SPACE_URL}",
+                width="stretch",
+            )
+            st.caption(f"URL configurada: `{HF_RAG_SPACE_URL}`")
+        with c_dl:
+            if kb_bytes is not None:
+                st.download_button(...)
+```
+
+##### Trecho de código alterado
+
+`frontend/app.py` (linhas 105–133 e 482–520 após a alteração):
+```python
+def _verificar_space_rag(
+    space_url: str,
+    timeout: float = 5.0,
+) -> tuple[bool, int | None, str]:
+    """Verifica disponibilidade do Hugging Face Space sem bloquear a predição."""
+    url_limpa = _limpar_url(space_url)
+    if not url_limpa:
+        return False, None, "URL do Hugging Face Space não configurada."
+    try:
+        with httpx.Client(timeout=timeout, follow_redirects=True) as client:
+            resp = client.get(url_limpa)
+        if resp.status_code < 400:
+            return (
+                True,
+                resp.status_code,
+                "Space acessível. No plano gratuito pode haver alguns segundos de "
+                "cold start caso estivesse hibernando.",
+            )
+        return (
+            False,
+            resp.status_code,
+            f"Space retornou HTTP {resp.status_code}. A API e o simulador seguem operacionais.",
+        )
+    except Exception as exc:
+        return (
+            False,
+            None,
+            f"Space indisponível ou em timeout ({exc}). Baixe o Dossiê C5 (.md) ao lado.",
+        )
+```
+
+```python
+        c_link, c_warm, c_dl = st.columns(3)
+        ...
+        with c_warm:
+            if st.button("⚡ Verificar / Aquecer Space RAG", key="btn_check_hf_rag", ...):
+                ok_space, code_space, msg_space = _verificar_space_rag(HF_RAG_SPACE_URL)
+                if ok_space:
+                    st.success(f"HTTP {code_space}: {msg_space}")
+                else:
+                    st.warning(msg_space)
+        ...
+        st.info(
+            "Degradação graciosa: o Hugging Face Spaces gratuito pode hibernar após inatividade "
+            "(cold start). Mesmo que o agente RAG esteja indisponível, o simulador e a API C5 "
+            "na AWS continuam 100% operacionais."
+        )
+```
+
+##### Diagrama Arquitetural Atualizado (Mermaid)
+
+```mermaid
+flowchart LR
+  subgraph HF["Hugging Face Spaces - Externo"]
+    hf_rag["Agente RAG / LLM - Gradio + FAISS + Gemini 2.5 Flash"]
+  end
+
+  subgraph PC["Computador Pessoal - Local / Docker Compose"]
+    pc_git["Git / Jupyter Notebooks"]
+    pc_tf["Terraform CLI - infra/"]
+    pc_dvc["DVC - .dvc/config"]
+    pc_pg["PostgreSQL 16 (:5433)"]
+    pc_mlflow["MLflow Server (:5001)"]
+    pc_api["FastAPI Local (:8000)"]
+    pc_prom["Prometheus (:9090) - prometheus.yml / prometheus.aws.local.yml"]
+    pc_graf["Grafana (:3000) - 13 paineis"]
+    pc_st["Streamlit Local (:8501 opcional)"]
+
+    pc_pg --> pc_mlflow
+    pc_prom --> pc_graf
+  end
+
+  subgraph GH["GitHub Actions - .github/workflows/deploy.yml"]
+    ci_gate["1. Quality Gate: SHA-256 + Ruff + Mypy + Pytest"]
+    ci_smoke["2. Smoke Test Docker: API :8000 e Frontend :8501 (UID 1000)"]
+    ci_cd["3. Deploy AWS via IAM OIDC (branch main)"]
+
+    ci_gate --> ci_smoke --> ci_cd
+  end
+
+  subgraph AWS["AWS Cloud - Regiao us-east-1"]
+    subgraph S3["Amazon S3 Privado - AES256 + Versionamento"]
+      s3_dvc["/dvc-store/ - Parquets versionados"]
+      s3_mlf["/mlflow-artifacts/ - artefatos e modelos"]
+    end
+
+    iam_roles["IAM Roles: github-actions OIDC, ecs_execution, ecs_infrastructure"]
+    ecr_api["Amazon ECR: predicao-enem-regressao-api"]
+    ecr_fe["Amazon ECR: predicao-enem-regressao-frontend"]
+    ecs_exp["AWS ECS Express Mode - provisiona ALB e orquestra Fargate"]
+
+    subgraph VPC["VPC Multi-AZ - Sub-rede Publica"]
+      alb["Application Load Balancer HTTPS"]
+      fargate_api["Fargate API (:8000) - FastAPI + Pydantic + enem.pkl + SHA-256 runtime + enem_model_card.json + /health 503"]
+      fargate_fe["Fargate Frontend (:8501) - Streamlit + API_URL + warm-up RAG"]
+
+      alb -->|"GET /metrics, /health, POST /predict"| fargate_api
+      alb -->|"HTTPS :8501"| fargate_fe
+      fargate_fe -->|"API_URL HTTPS"| alb
+    end
+
+    subgraph OBS["Observabilidade Cloud - FinOps opt-in"]
+      cw_logs["CloudWatch Logs e EMF (enable_cloud_observability)"]
+      cw_alarms["Alarmes CPU, Memoria e Http5xxErrors"]
+      sns_alerts["Amazon SNS Alerts"]
+      amp_ws["Amazon Managed Prometheus AMP (enable_managed_prometheus)"]
+
+      cw_logs --> cw_alarms --> sns_alerts
+    end
+
+    ecs_exp -->|"Provisiona ALB"| alb
+    ecs_exp -->|"Orquestra tasks e Auto Scaling"| fargate_api
+    ecs_exp -->|"Orquestra tasks"| fargate_fe
+    ecr_api -->|"pull imagem"| fargate_api
+    ecr_fe -->|"pull imagem"| fargate_fe
+    fargate_api -->|"stdout EMF e logs"| cw_logs
+  end
+
+  pc_git -->|"git push main"| ci_gate
+  pc_tf -->|"Provisiona S3, ECR, IAM, ECS, SNS/CW, AMP"| AWS
+  pc_dvc -->|"dvc push/pull"| s3_dvc
+  pc_mlflow -->|"artefatos"| s3_mlf
+  pc_prom -.->|"GET /metrics via prometheus.aws.local.yml"| alb
+  pc_st -.->|"POST /predict"| alb
+  pc_st -.->|"st.link_button e warm-up"| hf_rag
+  fargate_fe -.->|"st.link_button e warm-up"| hf_rag
+  ci_cd -->|"OIDC AssumeRole"| iam_roles
+  ci_cd -->|"push imagem"| ecr_api
+  ci_cd -->|"push imagem"| ecr_fe
+  ci_cd -->|"gatilho deploy"| ecs_exp
+```
+
+##### Como ficou após a alteração
+1. **Arquitetura documentada com fidelidade 1:1:** o diagrama Mermaid neste memorial passa a retratar ambos os serviços ECS Express (`API` e `Frontend`), seus repositórios ECR isolados, `enem_model_card.json`, Terraform CLI, conexão `PostgreSQL -> MLflow`, IAM Roles, `CloudWatch Logs/EMF + SNS + AMP`, e as correções já aplicadas (`F01`, `F02`, `F03`).
+2. **Resiliência a *cold start* do Hugging Face Space:** o Streamlit ganhou o botão *on-demand* `Verificar / Aquecer Space RAG` sem introduzir latência no simulador de notas nem acoplamento com a API XGBoost, reforçando a degradação graciosa e mantendo o download local do dossiê `tcc_enem_equidade_c5_completo.md`.
+
+##### Validação Executada
+* `.venv/bin/ruff check frontend/app.py src tests` — aprovado (`All checks passed!`).
+* `frontend/.venv/bin/python` (importação de `frontend/app.py` e teste unitário de `_verificar_space_rag` com mock `httpx.Client`) — aprovado (`frontend _verificar_space_rag OK`).
+* `.venv/bin/mypy src/api tests` — aprovado (`Success: no issues found in 8 source files`).
+* `.venv/bin/pytest -v` — **`39 passed`** (`100%`).
