@@ -278,6 +278,11 @@ resource "aws_ecs_cluster" "api" {
   count = var.create_ecs ? 1 : 0
 
   name = "${var.project_name}-cluster"
+
+  setting {
+    name  = "containerInsights"
+    value = var.enable_cloud_observability ? "enabled" : "disabled"
+  }
 }
 
 resource "aws_ecs_express_gateway_service" "api" {
@@ -304,6 +309,26 @@ resource "aws_ecs_express_gateway_service" "api" {
     environment {
       name  = "MODEL_CARD_PATH"
       value = "/app/models/enem_model_card.json"
+    }
+
+    environment {
+      name  = "ENABLE_CLOUDWATCH_EMF"
+      value = var.enable_cloud_observability ? "true" : "false"
+    }
+
+    environment {
+      name  = "CLOUDWATCH_EMF_NAMESPACE"
+      value = var.cloudwatch_emf_namespace
+    }
+
+    environment {
+      name  = "CLOUDWATCH_EMF_SERVICE"
+      value = "enem-equidade-api"
+    }
+
+    environment {
+      name  = "CLOUDWATCH_EMF_ENVIRONMENT"
+      value = "aws-ecs-express"
     }
   }
 
@@ -349,4 +374,93 @@ resource "aws_ecs_express_gateway_service" "frontend" {
     min_task_count            = 1
     max_task_count            = 1
   }
+}
+
+# ==============================================================================
+# 5. OBSERVABILIDADE CLOUD MULTI-TASK & ALERTAS (FinOps opt-in)
+# ==============================================================================
+resource "aws_sns_topic" "observability_alerts" {
+  count = var.enable_cloud_observability ? 1 : 0
+
+  name = "${var.project_name}-alerts"
+}
+
+resource "aws_sns_topic_subscription" "observability_email" {
+  count = (var.enable_cloud_observability && var.observability_alert_email != "") ? 1 : 0
+
+  topic_arn = aws_sns_topic.observability_alerts[0].arn
+  protocol  = "email"
+  endpoint  = var.observability_alert_email
+}
+
+resource "aws_cloudwatch_metric_alarm" "api_high_cpu" {
+  count = (var.enable_cloud_observability && var.create_ecs) ? 1 : 0
+
+  alarm_name          = "${var.project_name}-api-high-cpu"
+  alarm_description   = "Alerta de saturação de CPU (> 80%) no serviço ECS da API ENEM C5"
+  namespace           = "AWS/ECS"
+  metric_name         = "CPUUtilization"
+  statistic           = "Average"
+  period              = 60
+  evaluation_periods  = 2
+  threshold           = 80
+  comparison_operator = "GreaterThanThreshold"
+  treat_missing_data  = "notBreaching"
+
+  dimensions = {
+    ClusterName = aws_ecs_cluster.api[0].name
+    ServiceName = aws_ecs_express_gateway_service.api[0].service_name
+  }
+
+  alarm_actions = [aws_sns_topic.observability_alerts[0].arn]
+}
+
+resource "aws_cloudwatch_metric_alarm" "api_high_memory" {
+  count = (var.enable_cloud_observability && var.create_ecs) ? 1 : 0
+
+  alarm_name          = "${var.project_name}-api-high-memory"
+  alarm_description   = "Alerta de pressão de memória (> 80%) para prevenir OOMKilled em lotes"
+  namespace           = "AWS/ECS"
+  metric_name         = "MemoryUtilization"
+  statistic           = "Average"
+  period              = 60
+  evaluation_periods  = 2
+  threshold           = 80
+  comparison_operator = "GreaterThanThreshold"
+  treat_missing_data  = "notBreaching"
+
+  dimensions = {
+    ClusterName = aws_ecs_cluster.api[0].name
+    ServiceName = aws_ecs_express_gateway_service.api[0].service_name
+  }
+
+  alarm_actions = [aws_sns_topic.observability_alerts[0].arn]
+}
+
+resource "aws_cloudwatch_metric_alarm" "api_5xx_errors" {
+  count = (var.enable_cloud_observability && var.create_ecs) ? 1 : 0
+
+  alarm_name          = "${var.project_name}-api-5xx-errors"
+  alarm_description   = "Alerta de erros HTTP 5xx emitidos via CloudWatch EMF pela API ENEM C5"
+  namespace           = var.cloudwatch_emf_namespace
+  metric_name         = "Http5xxErrors"
+  statistic           = "Sum"
+  period              = 60
+  evaluation_periods  = 1
+  threshold           = 3
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  treat_missing_data  = "notBreaching"
+
+  dimensions = {
+    Service     = "enem-equidade-api"
+    Environment = "aws-ecs-express"
+  }
+
+  alarm_actions = [aws_sns_topic.observability_alerts[0].arn]
+}
+
+resource "aws_prometheus_workspace" "observability" {
+  count = var.enable_managed_prometheus ? 1 : 0
+
+  alias = "${var.project_name}-amp"
 }

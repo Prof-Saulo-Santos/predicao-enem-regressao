@@ -351,3 +351,34 @@ def test_metrics_prometheus_contabiliza_equidade_e_tres_tipos_de_erro_422(
         )
         == escola_antes + 1.0
     )
+
+
+def test_cloudwatch_emf_desabilitado_por_padrao_e_emite_json_quando_ativo(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Valida emissão CloudWatch EMF multi-task opt-in sem impactar modo local."""
+    monkeypatch.delenv("ENABLE_CLOUDWATCH_EMF", raising=False)
+    _ = capsys.readouterr()
+    assert client.post("/predict", json=_payload_concluinte()).status_code == 200
+    out_desligado = capsys.readouterr().out
+    assert '"_aws"' not in out_desligado
+
+    monkeypatch.setenv("ENABLE_CLOUDWATCH_EMF", "true")
+    assert client.post("/predict", json=_payload_concluinte()).status_code == 200
+    assert client.post("/predict", json=_payload_concluinte(NU_ANO=2023)).status_code == 422
+
+    linhas = [ln for ln in capsys.readouterr().out.splitlines() if '"_aws"' in ln]
+    eventos = [json.loads(ln) for ln in linhas]
+    assert len(eventos) >= 4
+
+    inferencia = next(ev for ev in eventos if "PredictionsCount" in ev)
+    assert inferencia["_aws"]["CloudWatchMetrics"][0]["Namespace"] == "ENEM/EquidadeAPI"
+    assert inferencia["_aws"]["CloudWatchMetrics"][0]["Dimensions"] == [["Service", "Environment"]]
+    assert inferencia["PredictionsCount"] == 1
+    assert inferencia["Service"] == "enem-equidade-api"
+
+    validacao_422 = next(ev for ev in eventos if "ValidationErrors422" in ev)
+    assert validacao_422["ValidationErrors422"] == 1
+    assert validacao_422["ErrorType"] == "extra_forbidden"

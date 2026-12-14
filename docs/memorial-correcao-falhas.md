@@ -10,7 +10,7 @@ Este memorial registra cronologicamente todas as correções planejadas em [anal
 | :---: | :--- | :--- | :---: | :---: |
 | **F01** | Fase 1 | Endpoint `/health` retorna HTTP `503` quando modelo está indisponível | ✅ Concluída | `14/12/2026` |
 | **F02** | Fase 1 | Validação criptográfica `SHA-256` em *runtime* e carregamento seguro | ✅ Concluída | `14/12/2026` |
-| **F03** | Fases 1 e 4 | Isolamento de `prometheus.yml` local e observabilidade multi-task | ⏳ Pendente | — |
+| **F03** | Fases 1 e 4 | Isolamento de `prometheus.yml` local e observabilidade multi-task | ✅ Concluída | `14/12/2026` |
 | **F12** | Fase 1 | Atualização do diagrama `final.jpg` e proteção contra cold start RAG | ⏳ Pendente | — |
 | **F05** | Fase 2 | Verificação pós-deploy HTTPS/SHA-256 no CI/CD (`deploy.yml`) | ⏳ Pendente | — |
 | **F06** | Fase 2 | Backend remoto S3 para `tfstate` e separação de stacks (`prevent_destroy`) | ⏳ Pendente | — |
@@ -258,3 +258,117 @@ O `ModelManager.load()` agora atua em modo **fail-closed** e **pré-desserializa
 * `.venv/bin/ruff check src tests` — aprovado (`All checks passed!`).
 * `.venv/bin/mypy src/api tests` — aprovado (`Success: no issues found in 8 source files`).
 * `.venv/bin/pytest -v -k "not test_monitoring_stack_prometheus_e_grafana_13_paineis_consistentes"` — `37 passed, 1 deselected` (incluindo os 3 novos testes de integridade e paridade `.ubj`).
+
+---
+
+### Fases 1 e 4 — Observabilidade Local Desacoplada e Métricas Cloud Multi-Task
+
+#### Correção F03 — Isolamento de `prometheus.yml` local e observabilidade multi-task (CloudWatch EMF + SNS + Alarmes + AMP opcional)
+
+* **Arquivos alterados/criados:** [`monitoring/prometheus/prometheus.yml`](../monitoring/prometheus/prometheus.yml), [`monitoring/prometheus/prometheus.aws.yml`](../monitoring/prometheus/prometheus.aws.yml), [`docker-compose.yml`](../docker-compose.yml), [`.gitignore`](../.gitignore), [`docs/guia_testes_e_operacao.md`](guia_testes_e_operacao.md), [`src/api/metrics.py`](../src/api/metrics.py), [`tests/test_api_contract.py`](../tests/test_api_contract.py), [`infra/variables.tf`](../infra/variables.tf), [`infra/main.tf`](../infra/main.tf), [`infra/outputs.tf`](../infra/outputs.tf), [`infra/terraform.tfvars.example`](../infra/terraform.tfvars.example)
+
+##### O que tínhamos antes da alteração
+1. **Acoplamento local com AWS e falha recorrente no `pytest`:** Para observar a API publicada na AWS, o operador precisava editar diretamente `monitoring/prometheus/prometheus.yml` descomentando `enem-api-aws-ecs`. Quando o bloco ficava ativo, o teste `test_monitoring_stack_prometheus_e_grafana_13_paineis_consistentes` falhava (`AssertionError: assert 2 == 1`).
+2. **Distorção multi-task atrás do ALB e ausência de alarmes em nuvem:** As métricas eram armazenadas exclusivamente em memória pelo `prometheus_client` e coletadas via `GET /metrics` através do ALB em *round-robin*. Com `max_task_count = 2`, cada scrape atingia apenas uma task por vez, distorcendo contadores/`rate()` e zerando em reinícios ou na ausência do PC local; além disso, o Terraform não provisionava *Container Insights*, SNS, alarmes CloudWatch nem opção de Amazon Managed Prometheus (AMP).
+
+##### Trecho de código do arquivo original
+
+`monitoring/prometheus/prometheus.yml` (linhas 23–31 antes da alteração):
+```yaml
+  # - job_name: "enem-api-aws-ecs"
+  #   scheme: https
+  #   metrics_path: "/metrics"
+  #   static_configs:
+  #     - targets: ["tc-substitua-isso.ecs.us-east-1.on.aws"]
+...
+```
+
+`docker-compose.yml` (linha 37 antes da alteração):
+```yaml
+    volumes:
+      - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+```
+
+`src/api/metrics.py` (linhas 91–98 antes da alteração — sem emissão CloudWatch EMF):
+```python
+def record_http_request(method: str, path: str, status_code: int, duration_seconds: float) -> None:
+    """Registra contagem e latência de uma requisição HTTP concluída."""
+    HTTP_REQUESTS_TOTAL.labels(
+        method=method,
+        path=path,
+        status_code=str(status_code),
+    ).inc()
+    HTTP_REQUEST_DURATION_SECONDS.labels(method=method, path=path).observe(duration_seconds)
+```
+
+`infra/main.tf` (linhas 277–281 antes da alteração):
+```hcl
+resource "aws_ecs_cluster" "api" {
+  count = var.create_ecs ? 1 : 0
+
+  name = "${var.project_name}-cluster"
+}
+```
+
+##### Trecho de código alterado
+
+`docker-compose.yml` (linha 37) + novo template `monitoring/prometheus/prometheus.aws.yml`:
+```yaml
+    volumes:
+      - ${PROMETHEUS_CONFIG_FILE:-./monitoring/prometheus/prometheus.yml}:/etc/prometheus/prometheus.yml:ro
+```
+
+`src/api/metrics.py` (emissão opt-in no padrão AWS CloudWatch EMF):
+```python
+def _emit_cloudwatch_emf(
+    metrics: List[Dict[str, str]],
+    values: Dict[str, Any],
+    extra_fields: Dict[str, Any] | None = None,
+) -> None:
+    """Emite linha JSON no padrão AWS CloudWatch EMF para agregação multi-task."""
+    if not _emf_enabled():
+        return
+    ...
+    print(json.dumps(payload, separators=(",", ":")), flush=True)
+```
+
+`infra/main.tf` (linhas 277–466 — Container Insights, env EMF, SNS, alarmes CloudWatch e AMP opcional):
+```hcl
+resource "aws_ecs_cluster" "api" {
+  count = var.create_ecs ? 1 : 0
+  name  = "${var.project_name}-cluster"
+  setting {
+    name  = "containerInsights"
+    value = var.enable_cloud_observability ? "enabled" : "disabled"
+  }
+}
+
+resource "aws_cloudwatch_metric_alarm" "api_5xx_errors" {
+  count               = (var.enable_cloud_observability && var.create_ecs) ? 1 : 0
+  alarm_name          = "${var.project_name}-api-5xx-errors"
+  namespace           = var.cloudwatch_emf_namespace
+  metric_name         = "Http5xxErrors"
+  statistic           = "Sum"
+  period              = 60
+  threshold           = 3
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  alarm_actions       = [aws_sns_topic.observability_alerts[0].arn]
+  ...
+}
+
+resource "aws_prometheus_workspace" "observability" {
+  count = var.enable_managed_prometheus ? 1 : 0
+  alias = "${var.project_name}-amp"
+}
+```
+
+##### Como ficou após a alteração
+1. **Desacoplamento local (`prometheus.yml` imutável):** `monitoring/prometheus/prometheus.yml` permanece exclusivamente com o job local (`enem-api-local`), mantendo `pytest` verde por construção. Demonstrações manuais na AWS agora usam `monitoring/prometheus/prometheus.aws.yml` copiado para `prometheus.aws.local.yml` (ignorado no `.gitignore`) via `PROMETHEUS_CONFIG_FILE` no `docker-compose.yml`.
+2. **Observabilidade cloud multi-task via CloudWatch EMF (`FinOps opt-in`):** Quando `ENABLE_CLOUDWATCH_EMF=true`, cada task Fargate emite eventos JSON no padrão AWS CloudWatch EMF em `stdout` (`HttpRequestsTotal`, `HttpRequestDurationMs`, `Http5xxErrors`, `ValidationErrors422`, `PredictionsCount`, `InferenceDurationMs`, `PredictedTargetM4Mean`, `InputRendaPerCapitaMean`). O CloudWatch agrega automaticamente as métricas de todas as tasks sem precisar de *sidecar* nem depender do PC local.
+3. **Alertas e AMP opcionais no Terraform:** As flags `enable_cloud_observability` e `enable_managed_prometheus` (padrão `false` para manter custo `$0,00` fora de uso produtivo) ativam *Container Insights*, tópico SNS, alarmes de CPU (`> 80%`), Memória (`> 80%`) e Erros `5xx` (`>= 3`), além de workspace AMP dedicado para cenários corporativos.
+
+##### Validação Executada
+* `terraform -chdir=infra fmt -check` e `terraform -chdir=infra validate` — `Success! The configuration is valid.`
+* `.venv/bin/ruff check src tests` — aprovado (`All checks passed!`).
+* `.venv/bin/mypy src/api tests` — aprovado (`Success: no issues found in 8 source files`).
+* `.venv/bin/pytest -v` — **`39 passed`** (`100%`, incluindo `test_monitoring_stack_prometheus_e_grafana_13_paineis_consistentes` e `test_cloudwatch_emf_desabilitado_por_padrao_e_emite_json_quando_ativo`).

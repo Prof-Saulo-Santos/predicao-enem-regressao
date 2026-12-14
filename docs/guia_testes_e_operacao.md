@@ -154,13 +154,13 @@ docker compose rm -f enem-api prometheus grafana
    terraform -chdir=infra output frontend_service_url
    ```
    *(Com `wait_for_steady_state = false` em [`infra/main.tf`](../infra/main.tf#L259), aguarde ~1–2 min até `curl -s <ecs_service_url>/health` retornar `200 healthy`. O Terraform injeta automaticamente `API_URL=<ecs_service_url>` no contêiner do Streamlit, permitindo abrir `frontend_service_url` diretamente no navegador sem copiar URLs manualmente — ou, se preferir, usar o Streamlit local em `frontend/`.)*
-3. *(Opcional)* **Conectar Prometheus e Grafana locais à AWS:** em [`monitoring/prometheus/prometheus.yml`](../monitoring/prometheus/prometheus.yml), descomente o bloco `enem-api-aws-ecs`, substitua `SEU-SERVICO.ecs.us-east-1.on.aws` pelo domínio de `ecs_service_url` (**sem `https://`**) e rode:
+3. *(Opcional)* **Conectar Prometheus e Grafana locais à AWS (sem editar `prometheus.yml`):** copie [`monitoring/prometheus/prometheus.aws.yml`](../monitoring/prometheus/prometheus.aws.yml) para `monitoring/prometheus/prometheus.aws.local.yml` (ignorado pelo Git), substitua `SEU-SERVICO.ecs.us-east-1.on.aws` pelo domínio de `ecs_service_url` (**sem `https://`**) e rode:
    ```bash
-   docker compose --profile monitoring up -d --no-deps prometheus grafana
-   docker compose --profile monitoring restart prometheus
+   PROMETHEUS_CONFIG_FILE=./monitoring/prometheus/prometheus.aws.local.yml \
+     docker compose --profile monitoring up -d --no-deps --force-recreate prometheus grafana
    ```
 4. **Desligamento FinOps obrigatório pós-teste (`create_ecs=false`):**
-   *(Se descomentou `enem-api-aws-ecs` no passo 3, recomente-o no `prometheus.yml` e derrube `prometheus`/`grafana` antes ou depois.)*
+   *(Derrube `prometheus`/`grafana` locais antes ou depois de desligar o ECS.)*
    ```bash
    docker compose stop prometheus grafana && docker compose rm -f prometheus grafana
    terraform -chdir=infra apply -var="create_ecs=false"

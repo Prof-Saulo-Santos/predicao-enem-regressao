@@ -1,0 +1,32 @@
+# Template para demonstração ao vivo com AWS ECS Express Mode (1 task FinOps).
+# Copie para monitoring/prometheus/prometheus.aws.local.yml (ignorado pelo Git),
+# substitua SEU-SERVICO.ecs.us-east-1.on.aws pelo domínio de `ecs_service_url`
+# (sem https://) e suba o Prometheus sem alterar prometheus.yml:
+#   PROMETHEUS_CONFIG_FILE=./monitoring/prometheus/prometheus.aws.local.yml \
+#     docker compose --profile monitoring up -d --no-deps prometheus grafana
+#
+# Para produção multi-task, prefira CloudWatch EMF (ENABLE_CLOUDWATCH_EMF=true)
+# ou Amazon Managed Service for Prometheus (AMP), evitando distorção round-robin.
+global:
+  scrape_interval: 5s
+  evaluation_interval: 5s
+
+scrape_configs:
+  - job_name: "enem-api-local"
+    metrics_path: "/metrics"
+    static_configs:
+      - targets: ["enem-api:8000"]
+        labels:
+          environment: "local-docker"
+          service: "enem-equidade-api"
+          modelo: "cenario_5_sensibilidade_tp_escola_8"
+
+  - job_name: "enem-api-aws-ecs"
+    scheme: https
+    metrics_path: "/metrics"
+    static_configs:
+      - targets: ["SEU-SERVICO.ecs.us-east-1.on.aws"]
+        labels:
+          environment: "aws-ecs-express"
+          service: "enem-equidade-api"
+          modelo: "cenario_5_sensibilidade_tp_escola_8"

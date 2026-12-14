@@ -5,7 +5,10 @@ HTTP 422 contra Data Leakage e inconsistência cruzada) e métricas de Machine L
 para detecção de Prediction Drift e Data Drift em todas as dimensões de equidade do C5.
 """
 
-from typing import Any, Iterable, Sequence
+import json
+import os
+import time
+from typing import Any, Dict, Iterable, List, Sequence
 
 from prometheus_client import CONTENT_TYPE_LATEST, Counter, Gauge, Histogram, generate_latest
 
@@ -79,6 +82,50 @@ _CATEGORICAL_FEATURES = (
 )
 
 
+def _emf_enabled() -> bool:
+    """Indica se a emissão CloudWatch Embedded Metric Format (EMF) está ativa."""
+    return os.getenv("ENABLE_CLOUDWATCH_EMF", "false").strip().lower() in {"1", "true", "yes"}
+
+
+def _emit_cloudwatch_emf(
+    metrics: List[Dict[str, str]],
+    values: Dict[str, Any],
+    extra_fields: Dict[str, Any] | None = None,
+) -> None:
+    """Emite linha JSON no padrão AWS CloudWatch EMF para agregação multi-task."""
+    if not _emf_enabled():
+        return
+
+    namespace = (
+        os.getenv("CLOUDWATCH_EMF_NAMESPACE", "ENEM/EquidadeAPI").strip() or "ENEM/EquidadeAPI"
+    )
+    service = (
+        os.getenv("CLOUDWATCH_EMF_SERVICE", "enem-equidade-api").strip() or "enem-equidade-api"
+    )
+    environment = (
+        os.getenv("CLOUDWATCH_EMF_ENVIRONMENT", "aws-ecs-express").strip() or "aws-ecs-express"
+    )
+
+    payload: Dict[str, Any] = {
+        "_aws": {
+            "Timestamp": int(time.time() * 1000),
+            "CloudWatchMetrics": [
+                {
+                    "Namespace": namespace,
+                    "Dimensions": [["Service", "Environment"]],
+                    "Metrics": metrics,
+                }
+            ],
+        },
+        "Service": service,
+        "Environment": environment,
+        **values,
+    }
+    if extra_fields:
+        payload.update(extra_fields)
+    print(json.dumps(payload, separators=(",", ":")), flush=True)
+
+
 def set_model_status(model_version: str, artifact_sha256: str, loaded: bool) -> None:
     """Atualiza o Gauge de estado e governança criptográfica do modelo em memória."""
     MODEL_INFO_GAUGE.clear()
@@ -97,6 +144,20 @@ def record_http_request(method: str, path: str, status_code: int, duration_secon
     ).inc()
     HTTP_REQUEST_DURATION_SECONDS.labels(method=method, path=path).observe(duration_seconds)
 
+    _emit_cloudwatch_emf(
+        metrics=[
+            {"Name": "HttpRequestsTotal", "Unit": "Count"},
+            {"Name": "HttpRequestDurationMs", "Unit": "Milliseconds"},
+            {"Name": "Http5xxErrors", "Unit": "Count"},
+        ],
+        values={
+            "HttpRequestsTotal": 1,
+            "HttpRequestDurationMs": round(duration_seconds * 1000.0, 3),
+            "Http5xxErrors": 1 if status_code >= 500 else 0,
+        },
+        extra_fields={"Method": method, "Path": path, "StatusCode": status_code},
+    )
+
 
 def record_validation_error(errors: Sequence[Any]) -> None:
     """Classifica e contabiliza rejeições HTTP 422 (Anti-Leakage, cruzada 1A ou domínio)."""
@@ -113,6 +174,12 @@ def record_validation_error(errors: Sequence[Any]) -> None:
     else:
         error_type = "domain_or_schema"
     VALIDATION_ERRORS_TOTAL.labels(error_type=error_type).inc()
+
+    _emit_cloudwatch_emf(
+        metrics=[{"Name": "ValidationErrors422", "Unit": "Count"}],
+        values={"ValidationErrors422": 1},
+        extra_fields={"ErrorType": error_type},
+    )
 
 
 def record_inference(
@@ -138,6 +205,25 @@ def record_inference(
                 feature=feat,
                 value=str(getattr(cand, feat)),
             ).inc()
+
+    if preds_list and cands_list:
+        mean_pred = round(sum(preds_list) / len(preds_list), 2)
+        mean_renda = round(sum(c.RENDA_PER_CAPITA for c in cands_list) / len(cands_list), 4)
+        _emit_cloudwatch_emf(
+            metrics=[
+                {"Name": "PredictionsCount", "Unit": "Count"},
+                {"Name": "InferenceDurationMs", "Unit": "Milliseconds"},
+                {"Name": "PredictedTargetM4Mean", "Unit": "None"},
+                {"Name": "InputRendaPerCapitaMean", "Unit": "None"},
+            ],
+            values={
+                "PredictionsCount": len(preds_list),
+                "InferenceDurationMs": round(duration_seconds * 1000.0, 3),
+                "PredictedTargetM4Mean": mean_pred,
+                "InputRendaPerCapitaMean": mean_renda,
+            },
+            extra_fields={"Mode": mode},
+        )
 
 
 def render_metrics() -> tuple[bytes, str]:

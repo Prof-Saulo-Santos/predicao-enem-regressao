@@ -81,3 +81,27 @@ variable "frontend_ecs_memory" {
   type        = string
   default     = "512"
 }
+
+variable "enable_cloud_observability" {
+  description = "Habilita Container Insights no cluster ECS, emissão CloudWatch EMF na API, tópico SNS e alarmes CloudWatch (manter false fora de produção/testes FinOps)"
+  type        = bool
+  default     = false
+}
+
+variable "enable_managed_prometheus" {
+  description = "Provisiona workspace Amazon Managed Service for Prometheus (AMP) para coleta multi-task via ADOT/Remote Write"
+  type        = bool
+  default     = false
+}
+
+variable "cloudwatch_emf_namespace" {
+  description = "Namespace das métricas CloudWatch Embedded Metric Format (EMF) emitidas pela API"
+  type        = string
+  default     = "ENEM/EquidadeAPI"
+}
+
+variable "observability_alert_email" {
+  description = "E-mail opcional inscrito no tópico SNS de alertas operacionais (requer confirmação por e-mail quando enable_cloud_observability = true)"
+  type        = string
+  default     = ""
+}

@@ -67,3 +67,13 @@ output "frontend_service_url" {
     null
   )
 }
+
+output "observability_sns_topic_arn" {
+  description = "ARN do tópico SNS de alertas CloudWatch (disponível quando enable_cloud_observability = true)"
+  value       = try(aws_sns_topic.observability_alerts[0].arn, null)
+}
+
+output "amp_workspace_endpoint" {
+  description = "Endpoint do workspace Amazon Managed Service for Prometheus (disponível quando enable_managed_prometheus = true)"
+  value       = try(aws_prometheus_workspace.observability[0].prometheus_endpoint, null)
+}

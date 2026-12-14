@@ -18,3 +18,9 @@ frontend_ecr_repository_name = "predicao-enem-regressao-frontend"
 frontend_image_tag           = "latest"
 frontend_ecs_cpu             = "256"
 frontend_ecs_memory          = "512"
+
+# Estágio 3 (Observabilidade multi-task opcional em produção): mantenha false em FinOps local
+enable_cloud_observability = false
+enable_managed_prometheus  = false
+cloudwatch_emf_namespace   = "ENEM/EquidadeAPI"
+# observability_alert_email = "seu-email@dominio.com"
