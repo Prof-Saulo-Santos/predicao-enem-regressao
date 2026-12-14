@@ -15,7 +15,7 @@ Este memorial registra cronologicamente todas as correções planejadas em [anal
 | **F05** | Fase 2 | Verificação pós-deploy HTTPS/SHA-256 no CI/CD (`deploy.yml`) | ✅ Concluída | `14/12/2026` |
 | **F06** | Fase 2 | Backend remoto S3 para `tfstate` e separação de stacks (`prevent_destroy`) | ✅ Concluída | `14/12/2026` |
 | **F09** | Fase 2 | ECR `IMMUTABLE`, retenção de 15 imagens e remoção de drift `:latest` | ✅ Concluída | `14/12/2026` |
-| **F11** | Fase 2 | Menor privilégio IAM (ARNs específicos) na role OIDC do GitHub Actions | ⏳ Pendente | — |
+| **F11** | Fase 2 | Menor privilégio IAM (ARNs específicos) na role OIDC do GitHub Actions | ✅ Concluída | `14/12/2026` |
 | **F04** | Fase 3 | Hardening de borda (WAF, auth, `/metrics` privado, Service Connect, CORS/XSRF) | ⏳ Pendente | — |
 | **F07** | Fase 3 | Parametrização `min_task_count` para redundância real Multi-AZ | ⏳ Pendente | — |
 | **F08** | Fase 3 | Calibração de RAM e *Auto Scaling* complementar para lotes de 10.000 linhas | ⏳ Pendente | — |
@@ -792,4 +792,110 @@ resource "aws_ecs_express_gateway_service" "api" {
 * `terraform -chdir=infra fmt -check -recursive` e `terraform -chdir=infra validate` — `Success! The configuration is valid.`
 * `yaml.safe_load` em `.github/workflows/deploy.yml` — aprovado (`deploy.yml YAML OK`).
 * `.venv/bin/ruff check src tests scripts/verify_ecs_express_deploy.py` e `.venv/bin/mypy src/api tests scripts/verify_ecs_express_deploy.py` — limpos.
+* `.venv/bin/pytest -v` — **`44 passed`** (`100%`).
+
+---
+
+#### Correção F11 — Menor privilégio IAM (ARNs específicos) na Role OIDC do GitHub Actions
+
+* **Arquivos alterados:** [`infra/main.tf`](../infra/main.tf)
+
+##### O que tínhamos antes da alteração
+Na política `github_actions_permissions` em `infra/main.tf`, o bloco `ECRPushPullRepository` concedia `ecr:CreateRepository` (permissão administrativa desnecessária ao fluxo de deploy, já que o Terraform cria os repositórios), e o bloco `ECSExpressDeployTrigger` concedia todas as ações de leitura e escrita do ECS — inclusive `ecs:UpdateExpressGatewayService` — sobre `resources = ["*"]`.
+
+##### Trecho de código do arquivo original
+
+`infra/main.tf` (linhas 182–214 antes da alteração):
+```hcl
+  statement {
+    sid    = "ECRPushPullRepository"
+    effect = "Allow"
+    actions = [
+      ...
+      "ecr:CreateRepository",
+      ...
+    ]
+    resources = [
+      aws_ecr_repository.api.arn,
+      aws_ecr_repository.frontend.arn
+    ]
+  }
+
+  statement {
+    sid    = "ECSExpressDeployTrigger"
+    effect = "Allow"
+    actions = [
+      "ecs:DescribeClusters",
+      "ecs:DescribeExpressGatewayService",
+      "ecs:DescribeServiceDeployments",
+      "ecs:DescribeServices",
+      "ecs:ListServiceDeployments",
+      "ecs:UpdateExpressGatewayService"
+    ]
+    resources = ["*"]
+  }
+```
+
+##### Trecho de código alterado
+
+`infra/main.tf` (linhas 8–16 e 187–244 após a alteração):
+```hcl
+locals {
+  account_id                  = data.aws_caller_identity.current.account_id
+  bucket_name                 = "${var.project_name}-${local.account_id}"
+  ecs_cluster_arn             = "arn:aws:ecs:${var.aws_region}:${local.account_id}:cluster/${var.project_name}-cluster"
+  ecs_api_service_arn         = "arn:aws:ecs:${var.aws_region}:${local.account_id}:service/${var.project_name}-cluster/${var.project_name}-api"
+  ecs_frontend_service_arn    = "arn:aws:ecs:${var.aws_region}:${local.account_id}:service/${var.project_name}-cluster/${var.project_name}-frontend"
+  ecs_api_deployment_arn      = "arn:aws:ecs:${var.aws_region}:${local.account_id}:service-deployment/${var.project_name}-cluster/${var.project_name}-api/*"
+  ecs_frontend_deployment_arn = "arn:aws:ecs:${var.aws_region}:${local.account_id}:service-deployment/${var.project_name}-cluster/${var.project_name}-frontend/*"
+  ...
+}
+
+  statement {
+    sid       = "ECSClusterRead"
+    effect    = "Allow"
+    actions   = ["ecs:DescribeClusters"]
+    resources = [local.ecs_cluster_arn]
+  }
+
+  statement {
+    sid    = "ECSServiceDeployControl"
+    effect = "Allow"
+    actions = [
+      "ecs:DescribeExpressGatewayService",
+      "ecs:DescribeServices",
+      "ecs:UpdateExpressGatewayService"
+    ]
+    resources = [
+      local.ecs_api_service_arn,
+      local.ecs_frontend_service_arn
+    ]
+  }
+
+  statement {
+    sid     = "ECSDeploymentRead"
+    effect  = "Allow"
+    actions = ["ecs:DescribeServiceDeployments"]
+    resources = [
+      local.ecs_api_deployment_arn,
+      local.ecs_frontend_deployment_arn,
+      local.ecs_api_service_arn,
+      local.ecs_frontend_service_arn
+    ]
+  }
+
+  statement {
+    sid       = "ECSDeploymentList"
+    effect    = "Allow"
+    actions   = ["ecs:ListServiceDeployments"]
+    resources = ["*"] # Ação List sem tipo de recurso específico na referência IAM ECS
+  }
+```
+
+##### Como ficou após a alteração
+1. **Remoção de criação de repositórios no CI:** `ecr:CreateRepository` foi removida da role de deploy.
+2. **Escopo estrito por ARN:** todas as ações mutáveis e de leitura detalhada (`DescribeClusters`, `DescribeExpressGatewayService`, `DescribeServices`, `UpdateExpressGatewayService`, `DescribeServiceDeployments`) passaram a aceitar exclusivamente os ARNs determinísticos do cluster, serviços e deployments do projeto `predicao-enem-regressao` (preservando `create_ecs = false`). Apenas ações que a referência IAM da AWS não suporta escopar por recurso (`ecr:GetAuthorizationToken` e `ecs:ListServiceDeployments`) permanecem com `*`.
+
+##### Validação Executada
+* `terraform -chdir=infra fmt -check -recursive` e `terraform -chdir=infra validate` — `Success! The configuration is valid.`
 * `.venv/bin/pytest -v` — **`44 passed`** (`100%`).

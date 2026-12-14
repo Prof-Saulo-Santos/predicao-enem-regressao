@@ -6,8 +6,13 @@ data "aws_iam_openid_connect_provider" "github_existing" {
 }
 
 locals {
-  account_id  = data.aws_caller_identity.current.account_id
-  bucket_name = "${var.project_name}-${local.account_id}"
+  account_id                  = data.aws_caller_identity.current.account_id
+  bucket_name                 = "${var.project_name}-${local.account_id}"
+  ecs_cluster_arn             = "arn:aws:ecs:${var.aws_region}:${local.account_id}:cluster/${var.project_name}-cluster"
+  ecs_api_service_arn         = "arn:aws:ecs:${var.aws_region}:${local.account_id}:service/${var.project_name}-cluster/${var.project_name}-api"
+  ecs_frontend_service_arn    = "arn:aws:ecs:${var.aws_region}:${local.account_id}:service/${var.project_name}-cluster/${var.project_name}-frontend"
+  ecs_api_deployment_arn      = "arn:aws:ecs:${var.aws_region}:${local.account_id}:service-deployment/${var.project_name}-cluster/${var.project_name}-api/*"
+  ecs_frontend_deployment_arn = "arn:aws:ecs:${var.aws_region}:${local.account_id}:service-deployment/${var.project_name}-cluster/${var.project_name}-frontend/*"
   github_oidc_arn = (
     var.create_github_oidc_provider
     ? aws_iam_openid_connect_provider.github[0].arn
@@ -185,7 +190,6 @@ data "aws_iam_policy_document" "github_actions_permissions" {
     actions = [
       "ecr:BatchCheckLayerAvailability",
       "ecr:CompleteLayerUpload",
-      "ecr:CreateRepository",
       "ecr:DescribeRepositories",
       "ecr:GetDownloadUrlForLayer",
       "ecr:InitiateLayerUpload",
@@ -200,17 +204,43 @@ data "aws_iam_policy_document" "github_actions_permissions" {
   }
 
   statement {
-    sid    = "ECSExpressDeployTrigger"
+    sid       = "ECSClusterRead"
+    effect    = "Allow"
+    actions   = ["ecs:DescribeClusters"]
+    resources = [local.ecs_cluster_arn]
+  }
+
+  statement {
+    sid    = "ECSServiceDeployControl"
     effect = "Allow"
     actions = [
-      "ecs:DescribeClusters",
       "ecs:DescribeExpressGatewayService",
-      "ecs:DescribeServiceDeployments",
       "ecs:DescribeServices",
-      "ecs:ListServiceDeployments",
       "ecs:UpdateExpressGatewayService"
     ]
-    resources = ["*"]
+    resources = [
+      local.ecs_api_service_arn,
+      local.ecs_frontend_service_arn
+    ]
+  }
+
+  statement {
+    sid     = "ECSDeploymentRead"
+    effect  = "Allow"
+    actions = ["ecs:DescribeServiceDeployments"]
+    resources = [
+      local.ecs_api_deployment_arn,
+      local.ecs_frontend_deployment_arn,
+      local.ecs_api_service_arn,
+      local.ecs_frontend_service_arn
+    ]
+  }
+
+  statement {
+    sid       = "ECSDeploymentList"
+    effect    = "Allow"
+    actions   = ["ecs:ListServiceDeployments"]
+    resources = ["*"] # Ação List sem tipo de recurso específico na referência IAM ECS
   }
 
   statement {
