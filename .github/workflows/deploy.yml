@@ -13,6 +13,7 @@ on:
       - "Dockerfile"
       - ".dockerignore"
       - "frontend/**"
+      - "scripts/verify_ecs_express_deploy.py"
       - ".github/workflows/deploy.yml"
   pull_request:
     branches: [main]
@@ -26,6 +27,7 @@ on:
       - "Dockerfile"
       - ".dockerignore"
       - "frontend/**"
+      - "scripts/verify_ecs_express_deploy.py"
       - ".github/workflows/deploy.yml"
   workflow_dispatch:
 
@@ -84,10 +86,10 @@ jobs:
           uv pip install --python .venv/bin/python -r requirements-api.txt pytest httpx pyyaml ruff mypy
 
       - name: Análise estática (Ruff)
-        run: .venv/bin/ruff check src tests
+        run: .venv/bin/ruff check src tests scripts/verify_ecs_express_deploy.py
 
       - name: Tipagem estrita (Mypy)
-        run: .venv/bin/mypy src/api tests
+        run: .venv/bin/mypy src/api tests scripts/verify_ecs_express_deploy.py
 
       - name: Executar suíte de testes Pytest (Contrato C5, Paridade 2A e Stack 2A)
         run: |
@@ -259,11 +261,12 @@ jobs:
           echo "image_uri=$IMAGE_SHA" >> "$GITHUB_OUTPUT"
         id: ecr-push
 
-      - name: Garantir AWS CLI v2 atualizado e atualizar ECS Express Mode (se ativo)
+      - name: Garantir AWS CLI v2 atualizado e atualizar/validar ECS Express Mode (se ativo)
         if: steps.guards.outputs.has_role == 'true' && steps.guards.outputs.has_ecs == 'true'
         env:
           ECS_SERVICE_ARN: ${{ secrets.AWS_ECS_SERVICE_ARN }}
           IMAGE_URI: ${{ steps.ecr-push.outputs.image_uri }}
+          EXPECTED_SHA256: ${{ env.OFFICIAL_MODEL_SHA256 }}
         run: |
           if ! aws ecs update-express-gateway-service help >/dev/null 2>&1; then
             curl -fsSL "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o /tmp/awscliv2.zip
@@ -271,15 +274,12 @@ jobs:
             sudo /tmp/aws/install --update
           fi
 
-          if aws ecs describe-express-gateway-service --service-arn "$ECS_SERVICE_ARN" >/dev/null 2>&1; then
-            PAYLOAD=$(python3 -c 'import json, os; print(json.dumps({"image": os.environ["IMAGE_URI"], "containerPort": 8000, "environment": [{"name": "MODEL_PATH", "value": "/app/models/enem.pkl"}, {"name": "MODEL_CARD_PATH", "value": "/app/models/enem_model_card.json"}]}))')
-            aws ecs update-express-gateway-service \
-              --service-arn "$ECS_SERVICE_ARN" \
-              --primary-container "$PAYLOAD"
-            echo "Serviço ECS Express Mode atualizado para $IMAGE_URI" >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo "ECS Express Mode desligado (create_ecs=false); apenas ECR atualizado para $IMAGE_URI." >> "$GITHUB_STEP_SUMMARY"
-          fi
+          python3 scripts/verify_ecs_express_deploy.py \
+            --service-arn "$ECS_SERVICE_ARN" \
+            --image-uri "$IMAGE_URI" \
+            --mode api \
+            --expected-sha256 "$EXPECTED_SHA256" \
+            --summary-file "$GITHUB_STEP_SUMMARY"
 
   frontend-smoke-test:
     name: Frontend Docker Build & Smoke Test (Streamlit 8501 Non-Root)
@@ -391,7 +391,7 @@ jobs:
           docker push "$IMAGE_LATEST"
           echo "image_uri=$IMAGE_SHA" >> "$GITHUB_OUTPUT"
 
-      - name: Garantir AWS CLI v2 atualizado e atualizar Frontend ECS Express Mode (se ativo)
+      - name: Garantir AWS CLI v2 atualizado e atualizar/validar Frontend ECS Express Mode (se ativo)
         if: steps.guards.outputs.has_role == 'true' && steps.guards.outputs.has_frontend_ecs == 'true'
         env:
           FRONTEND_ECS_SERVICE_ARN: ${{ secrets.AWS_FRONTEND_ECS_SERVICE_ARN }}
@@ -403,17 +403,8 @@ jobs:
             sudo /tmp/aws/install --update
           fi
 
-          if CURRENT_CONTAINER=$(aws ecs describe-express-gateway-service --service-arn "$FRONTEND_ECS_SERVICE_ARN" --query "service.activeConfigurations[0].primaryContainer" --output json 2>/dev/null); then
-            PAYLOAD=$(CURRENT_CONTAINER="$CURRENT_CONTAINER" python3 -c '
-          import json, os
-          pc = json.loads(os.environ["CURRENT_CONTAINER"])
-          env_vars = pc.get("environment") or []
-          print(json.dumps({"image": os.environ["IMAGE_URI"], "containerPort": 8501, "environment": env_vars}))
-          ')
-            aws ecs update-express-gateway-service \
-              --service-arn "$FRONTEND_ECS_SERVICE_ARN" \
-              --primary-container "$PAYLOAD"
-            echo "Serviço Frontend ECS Express Mode atualizado para $IMAGE_URI" >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo "Frontend ECS Express Mode desligado (create_ecs=false); apenas ECR atualizado para $IMAGE_URI." >> "$GITHUB_STEP_SUMMARY"
-          fi
+          python3 scripts/verify_ecs_express_deploy.py \
+            --service-arn "$FRONTEND_ECS_SERVICE_ARN" \
+            --image-uri "$IMAGE_URI" \
+            --mode frontend \
+            --summary-file "$GITHUB_STEP_SUMMARY"

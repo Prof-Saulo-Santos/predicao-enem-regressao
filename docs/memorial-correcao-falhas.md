@@ -12,7 +12,7 @@ Este memorial registra cronologicamente todas as correções planejadas em [anal
 | **F02** | Fase 1 | Validação criptográfica `SHA-256` em *runtime* e carregamento seguro | ✅ Concluída | `14/12/2026` |
 | **F03** | Fases 1 e 4 | Isolamento de `prometheus.yml` local e observabilidade multi-task | ✅ Concluída | `14/12/2026` |
 | **F12** | Fase 1 | Atualização do diagrama `final.jpg` e proteção contra cold start RAG | ✅ Concluída | `14/12/2026` |
-| **F05** | Fase 2 | Verificação pós-deploy HTTPS/SHA-256 no CI/CD (`deploy.yml`) | ⏳ Pendente | — |
+| **F05** | Fase 2 | Verificação pós-deploy HTTPS/SHA-256 no CI/CD (`deploy.yml`) | ✅ Concluída | `14/12/2026` |
 | **F06** | Fase 2 | Backend remoto S3 para `tfstate` e separação de stacks (`prevent_destroy`) | ⏳ Pendente | — |
 | **F09** | Fase 2 | ECR `IMMUTABLE`, retenção de 15 imagens e remoção de drift `:latest` | ⏳ Pendente | — |
 | **F11** | Fase 2 | Menor privilégio IAM (ARNs específicos) na role OIDC do GitHub Actions | ⏳ Pendente | — |
@@ -549,3 +549,75 @@ flowchart LR
 * `frontend/.venv/bin/python` (importação de `frontend/app.py` e teste unitário de `_verificar_space_rag` com mock `httpx.Client`) — aprovado (`frontend _verificar_space_rag OK`).
 * `.venv/bin/mypy src/api tests` — aprovado (`Success: no issues found in 8 source files`).
 * `.venv/bin/pytest -v` — **`39 passed`** (`100%`).
+
+---
+
+### Fase 2 — Blindagem da Infraestrutura Terraform, Estado e CI/CD
+
+#### Correção F05 — Verificação pós-deploy HTTPS/`SHA-256` e detecção de rollback no CI/CD (`deploy.yml`)
+
+* **Arquivos alterados/criados:** [`.github/workflows/deploy.yml`](../.github/workflows/deploy.yml), [`scripts/__init__.py`](../scripts/__init__.py), [`scripts/verify_ecs_express_deploy.py`](../scripts/verify_ecs_express_deploy.py), [`tests/test_deploy_verification.py`](../tests/test_deploy_verification.py)
+
+##### O que tínhamos antes da alteração
+Os jobs `deploy-aws` e `deploy-frontend-aws` em `.github/workflows/deploy.yml` disparavam `aws ecs update-express-gateway-service` e encerravam o workflow imediatamente com sucesso, sem aguardar a ativação da nova revisão no ECS Express Mode, sem detectar eventuais rollbacks (`ROLLBACK_IN_PROGRESS` / `ROLLBACK_FAILED`) e sem validar o endpoint HTTPS público após a virada. Adicionalmente, `deploy-aws` sobrescrevia `environment` apenas com `MODEL_PATH` e `MODEL_CARD_PATH`, apagando variáveis gerenciadas pelo Terraform (como `ENABLE_CLOUDWATCH_EMF`) a cada deploy via CI.
+
+##### Trecho de código do arquivo original
+
+`.github/workflows/deploy.yml` (linhas 274–282 antes da alteração):
+```yaml
+          if aws ecs describe-express-gateway-service --service-arn "$ECS_SERVICE_ARN" >/dev/null 2>&1; then
+            PAYLOAD=$(python3 -c 'import json, os; print(json.dumps({"image": os.environ["IMAGE_URI"], "containerPort": 8000, "environment": [{"name": "MODEL_PATH", "value": "/app/models/enem.pkl"}, {"name": "MODEL_CARD_PATH", "value": "/app/models/enem_model_card.json"}]}))')
+            aws ecs update-express-gateway-service \
+              --service-arn "$ECS_SERVICE_ARN" \
+              --primary-container "$PAYLOAD"
+            echo "Serviço ECS Express Mode atualizado para $IMAGE_URI" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "ECS Express Mode desligado (create_ecs=false); apenas ECR atualizado para $IMAGE_URI." >> "$GITHUB_STEP_SUMMARY"
+          fi
+```
+
+##### Trecho de código alterado
+
+`.github/workflows/deploy.yml` (chamada unificada em `deploy-aws` e `deploy-frontend-aws`):
+```yaml
+          python3 scripts/verify_ecs_express_deploy.py \
+            --service-arn "$ECS_SERVICE_ARN" \
+            --image-uri "$IMAGE_URI" \
+            --mode api \
+            --expected-sha256 "$EXPECTED_SHA256" \
+            --summary-file "$GITHUB_STEP_SUMMARY"
+```
+
+`scripts/verify_ecs_express_deploy.py` (preservação de env, detecção de rollback e smoke check HTTPS):
+```python
+        deploy_status, deploy_reason = _check_latest_deployment_status(service_arn, cluster_arn)
+        if deploy_status in ROLLBACK_FAILURE_STATUSES:
+            raise RuntimeError(
+                f"Deploy falhou ou entrou em rollback no ECS (status={deploy_status}"
+                f"{f', motivo={deploy_reason}' if deploy_reason else ''})."
+            )
+
+        status_code, active_images, endpoint = extract_service_state(svc_data)
+        if (
+            status_code == "ACTIVE"
+            and image_uri in active_images
+            and endpoint
+            and deploy_status in {None, "SUCCESSFUL"}
+        ):
+            ok_http, http_msg = verify_http_endpoint(
+                base_url=endpoint,
+                mode=mode,
+                expected_sha256=expected_sha256,
+            )
+```
+
+##### Como ficou após a alteração
+1. **Preservação de ambiente:** tanto a API quanto o Frontend agora preservam as variáveis de ambiente ativas do `activeConfigurations[0].primaryContainer` antes de enviar o update ao ECS Express Mode.
+2. **Polling de rollout e falha rápida em rollback:** o script `verify_ecs_express_deploy.py` acompanha o serviço após o disparo, respeitando `create_ecs=false` (retorna `0` pela trava FinOps quando o serviço está desligado) e falhando imediatamente com `RuntimeError` se o ECS entrar em estado de rollback ou parada (`ROLLBACK_*` / `STOPPED`).
+3. **Validação HTTPS real pós-deploy:** após a nova imagem ficar ativa no Express Gateway, o CI consulta `https://<endpoint>/health` (exigindo `HTTP 200`, `status == "healthy"`, `model_loaded is True` e `artifact_sha256 == OFFICIAL_MODEL_SHA256`) + `/info` na API, e `https://<endpoint>/_stcore/health` (`HTTP 200`, `"ok"`) no Frontend. Em `infra/main.tf`, `wait_for_steady_state = false` foi mantido apenas para contornar o bug de waiter do provider v6.74.0.
+
+##### Validação Executada
+* `yaml.safe_load` em `.github/workflows/deploy.yml` — aprovado (`deploy.yml YAML OK`).
+* `.venv/bin/ruff check src tests scripts/verify_ecs_express_deploy.py` — aprovado (`All checks passed!`).
+* `.venv/bin/mypy src/api tests scripts/verify_ecs_express_deploy.py` — aprovado (`Success: no issues found in 10 source files`).
+* `.venv/bin/pytest -v` — **`44 passed`** (`100%`, incluindo os `5` novos testes unitários em `tests/test_deploy_verification.py`).
