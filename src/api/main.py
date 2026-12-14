@@ -125,13 +125,21 @@ def metrics() -> Response:
 @app.get(
     "/health",
     response_model=HealthResponse,
+    responses={
+        status.HTTP_503_SERVICE_UNAVAILABLE: {
+            "model": HealthResponse,
+            "description": "Serviço degradado: modelo preditivo não está carregado em memória.",
+        }
+    },
     tags=["Monitoramento"],
     summary="Verificação de integridade e prontidão do serviço",
 )
-def health_check() -> HealthResponse:
+def health_check(response: Response) -> HealthResponse:
     """Verifica se o serviço está ativo e se o modelo serializado está carregado."""
     manager = ModelManager.get_instance()
     is_ready = manager.is_loaded()
+    if not is_ready:
+        response.status_code = status.HTTP_503_SERVICE_UNAVAILABLE
     return HealthResponse(
         status="healthy" if is_ready else "degraded",
         model_loaded=is_ready,

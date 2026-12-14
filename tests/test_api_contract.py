@@ -241,7 +241,7 @@ def test_indisponibilidade_modelo_retorna_degraded_e_503(
     monkeypatch.setattr(manager, "is_loaded", lambda: False)
 
     health_resp = client.get("/health")
-    assert health_resp.status_code == 200
+    assert health_resp.status_code == 503
     assert health_resp.json()["status"] == "degraded"
     assert health_resp.json()["model_loaded"] is False
 
