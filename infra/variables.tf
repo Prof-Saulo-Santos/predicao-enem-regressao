@@ -41,7 +41,7 @@ variable "create_ecs" {
 }
 
 variable "image_tag" {
-  description = "Tag da imagem Docker no Amazon ECR consumida pelo AWS ECS Express Mode"
+  description = "Tag imutável (SHA de commit) da imagem Docker no Amazon ECR consumida ao ligar o ECS Express Mode"
   type        = string
   default     = "latest"
 }
@@ -65,7 +65,7 @@ variable "frontend_ecr_repository_name" {
 }
 
 variable "frontend_image_tag" {
-  description = "Tag da imagem Docker no Amazon ECR consumida pelo serviço Streamlit"
+  description = "Tag imutável (SHA de commit) da imagem Docker no Amazon ECR consumida pelo serviço Streamlit"
   type        = string
   default     = "latest"
 }

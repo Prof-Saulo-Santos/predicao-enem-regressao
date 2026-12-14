@@ -14,7 +14,7 @@ Este memorial registra cronologicamente todas as correções planejadas em [anal
 | **F12** | Fase 1 | Atualização do diagrama `final.jpg` e proteção contra cold start RAG | ✅ Concluída | `14/12/2026` |
 | **F05** | Fase 2 | Verificação pós-deploy HTTPS/SHA-256 no CI/CD (`deploy.yml`) | ✅ Concluída | `14/12/2026` |
 | **F06** | Fase 2 | Backend remoto S3 para `tfstate` e separação de stacks (`prevent_destroy`) | ✅ Concluída | `14/12/2026` |
-| **F09** | Fase 2 | ECR `IMMUTABLE`, retenção de 15 imagens e remoção de drift `:latest` | ⏳ Pendente | — |
+| **F09** | Fase 2 | ECR `IMMUTABLE`, retenção de 15 imagens e remoção de drift `:latest` | ✅ Concluída | `14/12/2026` |
 | **F11** | Fase 2 | Menor privilégio IAM (ARNs específicos) na role OIDC do GitHub Actions | ⏳ Pendente | — |
 | **F04** | Fase 3 | Hardening de borda (WAF, auth, `/metrics` privado, Service Connect, CORS/XSRF) | ⏳ Pendente | — |
 | **F07** | Fase 3 | Parametrização `min_task_count` para redundância real Multi-AZ | ⏳ Pendente | — |
@@ -711,4 +711,85 @@ use_lockfile = true
 ##### Validação Executada
 * `terraform -chdir=infra fmt -check -recursive` e `terraform -chdir=infra validate` — `Success! The configuration is valid.`
 * `terraform -chdir=infra/bootstrap-state init -plugin-dir=../.terraform/providers` e `terraform -chdir=infra/bootstrap-state validate` — `Success! The configuration is valid.`
+* `.venv/bin/pytest -v` — **`44 passed`** (`100%`).
+
+---
+
+#### Correção F09 — ECR `IMMUTABLE`, retenção de `15` imagens e remoção de *drift* `:latest`
+
+* **Arquivos alterados:** [`infra/main.tf`](../infra/main.tf), [`infra/variables.tf`](../infra/variables.tf), [`infra/terraform.tfvars.example`](../infra/terraform.tfvars.example), [`.github/workflows/deploy.yml`](../.github/workflows/deploy.yml), [`docs/guia_testes_e_operacao.md`](guia_testes_e_operacao.md)
+
+##### O que tínhamos antes da alteração
+1. Ambos os repositórios no Amazon ECR (`predicao-enem-regressao-api` e `predicao-enem-regressao-frontend`) estavam com `image_tag_mutability = "MUTABLE"` e política de ciclo de vida mantendo apenas `5` imagens (`countNumber = 5`).
+2. O pipeline `.github/workflows/deploy.yml` publicava tanto `:$GITHUB_SHA` quanto a tag mutável `:latest`, e o Terraform definia `image = "${aws_ecr_repository.*.repository_url}:${var.image_tag}"` sem `ignore_changes` — fazendo com que qualquer `terraform apply` posterior ao deploy do CI revertesse a imagem do ECS para `:latest`.
+
+##### Trecho de código do arquivo original
+
+`infra/main.tf` (linhas 64–98 e 347–353 antes da alteração):
+```hcl
+resource "aws_ecr_repository" "api" {
+  name                 = var.ecr_repository_name
+  image_tag_mutability = "MUTABLE"
+...
+}
+
+resource "aws_ecr_lifecycle_policy" "api_finops" {
+...
+          countNumber = 5
+...
+}
+```
+
+`.github/workflows/deploy.yml` (linhas 256–261 antes da alteração):
+```bash
+          IMAGE_SHA="$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG"
+          IMAGE_LATEST="$ECR_REGISTRY/$ECR_REPOSITORY:latest"
+          docker build -t "$IMAGE_SHA" -t "$IMAGE_LATEST" .
+          docker push "$IMAGE_SHA"
+          docker push "$IMAGE_LATEST"
+          echo "image_uri=$IMAGE_SHA" >> "$GITHUB_OUTPUT"
+```
+
+##### Trecho de código alterado
+
+`infra/main.tf` (linhas 64–138, 353–360 e 392–399 após a alteração):
+```hcl
+resource "aws_ecr_repository" "api" {
+  name                 = var.ecr_repository_name
+  image_tag_mutability = "IMMUTABLE"
+  ...
+}
+
+resource "aws_ecr_lifecycle_policy" "api_finops" {
+  ...
+          countNumber = 15
+  ...
+}
+
+resource "aws_ecs_express_gateway_service" "api" {
+  ...
+  # Evita drift quando o CI/CD atualiza a tag SHA imutável no serviço ativo
+  lifecycle {
+    ignore_changes = [primary_container[0].image]
+  }
+}
+```
+
+`.github/workflows/deploy.yml` (push exclusivamente por tag SHA imutável em API e Frontend):
+```bash
+          IMAGE_SHA="$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG"
+          docker build -t "$IMAGE_SHA" .
+          docker push "$IMAGE_SHA"
+          echo "image_uri=$IMAGE_SHA" >> "$GITHUB_OUTPUT"
+```
+
+##### Como ficou após a alteração
+1. **Imutabilidade estrita de artefatos:** os dois repositórios ECR passam a impedir sobrescrita de tags (`IMMUTABLE`), garantindo rastreabilidade unívoca entre o commit Git (`$GITHUB_SHA`) e o container em execução.
+2. **Histórico expandido de rollback:** a janela FinOps no ECR sobe de `5` para `15` imagens recentes.
+3. **Eliminação de *drift* Terraform × CI/CD:** o CI publica exclusivamente `:$GITHUB_SHA` (sem `:latest`) e os serviços ECS Express possuem `lifecycle { ignore_changes = [primary_container[0].image] }` para que ajustes de infraestrutura via Terraform não revertam a versão implantada pelo pipeline.
+
+##### Validação Executada
+* `terraform -chdir=infra fmt -check -recursive` e `terraform -chdir=infra validate` — `Success! The configuration is valid.`
+* `yaml.safe_load` em `.github/workflows/deploy.yml` — aprovado (`deploy.yml YAML OK`).
+* `.venv/bin/ruff check src tests scripts/verify_ecs_express_deploy.py` e `.venv/bin/mypy src/api tests scripts/verify_ecs_express_deploy.py` — limpos.
 * `.venv/bin/pytest -v` — **`44 passed`** (`100%`).

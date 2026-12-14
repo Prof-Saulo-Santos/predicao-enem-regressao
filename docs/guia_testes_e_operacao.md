@@ -138,18 +138,20 @@ docker compose rm -f enem-api prometheus grafana
 
 1. **Enviar imagens atualizadas para o ECR (API e/ou Frontend):**
    * **Via GitHub Actions (recomendado, sem precisar de Docker local):** todo `git push` na branch `main` alterando `src/**`, `models/**`, `Dockerfile` ou `frontend/**` constrói, executa o *smoke test* e envia automaticamente as imagens para `predicao-enem-regressao-api` e `predicao-enem-regressao-frontend` no ECR via OIDC.
-   * **Ou manualmente via Docker local (caso tenha alterado algo sem dar push):**
+   * **Ou manualmente via Docker local (use sempre tag imutável por SHA/versão, pois o ECR é `IMMUTABLE`):**
      ```bash
+     TAG=$(git rev-parse HEAD)
      aws ecr get-login-password --region us-east-1 | \
        docker login --username AWS --password-stdin 703671922740.dkr.ecr.us-east-1.amazonaws.com
-     docker build -t 703671922740.dkr.ecr.us-east-1.amazonaws.com/predicao-enem-regressao-api:latest .
-     docker push 703671922740.dkr.ecr.us-east-1.amazonaws.com/predicao-enem-regressao-api:latest
-     docker build -t 703671922740.dkr.ecr.us-east-1.amazonaws.com/predicao-enem-regressao-frontend:latest ./frontend
-     docker push 703671922740.dkr.ecr.us-east-1.amazonaws.com/predicao-enem-regressao-frontend:latest
+     docker build -t 703671922740.dkr.ecr.us-east-1.amazonaws.com/predicao-enem-regressao-api:"$TAG" .
+     docker push 703671922740.dkr.ecr.us-east-1.amazonaws.com/predicao-enem-regressao-api:"$TAG"
+     docker build -t 703671922740.dkr.ecr.us-east-1.amazonaws.com/predicao-enem-regressao-frontend:"$TAG" ./frontend
+     docker push 703671922740.dkr.ecr.us-east-1.amazonaws.com/predicao-enem-regressao-frontend:"$TAG"
      ```
-2. **Ligar API + Frontend Streamlit juntos no ECS Express Mode (`create_ecs=true`):**
+2. **Ligar API + Frontend Streamlit juntos no ECS Express Mode (`create_ecs=true` com a tag SHA publicada):**
    ```bash
-   terraform -chdir=infra apply -var="create_ecs=true"
+   TAG=$(git rev-parse HEAD)
+   terraform -chdir=infra apply -var="create_ecs=true" -var="image_tag=$TAG" -var="frontend_image_tag=$TAG"
    terraform -chdir=infra output ecs_service_url
    terraform -chdir=infra output frontend_service_url
    ```

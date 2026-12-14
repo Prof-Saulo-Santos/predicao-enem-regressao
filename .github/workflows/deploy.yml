@@ -254,10 +254,8 @@ jobs:
           IMAGE_TAG: ${{ github.sha }}
         run: |
           IMAGE_SHA="$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG"
-          IMAGE_LATEST="$ECR_REGISTRY/$ECR_REPOSITORY:latest"
-          docker build -t "$IMAGE_SHA" -t "$IMAGE_LATEST" .
+          docker build -t "$IMAGE_SHA" .
           docker push "$IMAGE_SHA"
-          docker push "$IMAGE_LATEST"
           echo "image_uri=$IMAGE_SHA" >> "$GITHUB_OUTPUT"
         id: ecr-push
 
@@ -385,10 +383,8 @@ jobs:
           IMAGE_TAG: ${{ github.sha }}
         run: |
           IMAGE_SHA="$ECR_REGISTRY/$FRONTEND_ECR_REPOSITORY:$IMAGE_TAG"
-          IMAGE_LATEST="$ECR_REGISTRY/$FRONTEND_ECR_REPOSITORY:latest"
-          docker build -t "$IMAGE_SHA" -t "$IMAGE_LATEST" ./frontend
+          docker build -t "$IMAGE_SHA" ./frontend
           docker push "$IMAGE_SHA"
-          docker push "$IMAGE_LATEST"
           echo "image_uri=$IMAGE_SHA" >> "$GITHUB_OUTPUT"
 
       - name: Garantir AWS CLI v2 atualizado e atualizar/validar Frontend ECS Express Mode (se ativo)

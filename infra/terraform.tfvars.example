@@ -9,10 +9,11 @@ create_github_oidc_provider = false
 
 # Estágio 1 (fundação S3/DVC/ECR/OIDC com custo zero de compute/ALB): mantenha false
 # Estágio 2 (após push da imagem no ECR): altere para true ou passe -var="create_ecs=true"
-create_ecs = false
-image_tag  = "latest"
-ecs_cpu    = "1024"
-ecs_memory = "2048"
+create_ecs         = false
+# Informe a tag SHA imutável publicada pelo CI/CD ao ativar create_ecs = true
+image_tag          = "latest"
+ecs_cpu            = "1024"
+ecs_memory         = "2048"
 
 frontend_ecr_repository_name = "predicao-enem-regressao-frontend"
 frontend_image_tag           = "latest"

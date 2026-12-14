@@ -63,7 +63,7 @@ resource "aws_s3_bucket_public_access_block" "mlops_storage" {
 # ==============================================================================
 resource "aws_ecr_repository" "api" {
   name                 = var.ecr_repository_name
-  image_tag_mutability = "MUTABLE"
+  image_tag_mutability = "IMMUTABLE"
   force_delete         = false # Protege imagens Docker no ECR contra exclusão acidental
 
   image_scanning_configuration {
@@ -82,11 +82,11 @@ resource "aws_ecr_lifecycle_policy" "api_finops" {
     rules = [
       {
         rulePriority = 1
-        description  = "Manter apenas as 5 imagens mais recentes para controle de custo FinOps"
+        description  = "Manter as 15 imagens imutaveis mais recentes para rollback e controle FinOps"
         selection = {
           tagStatus   = "any"
           countType   = "imageCountMoreThan"
-          countNumber = 5
+          countNumber = 15
         }
         action = {
           type = "expire"
@@ -98,7 +98,7 @@ resource "aws_ecr_lifecycle_policy" "api_finops" {
 
 resource "aws_ecr_repository" "frontend" {
   name                 = var.frontend_ecr_repository_name
-  image_tag_mutability = "MUTABLE"
+  image_tag_mutability = "IMMUTABLE"
   force_delete         = false # Protege imagens Docker do Frontend contra exclusão acidental
 
   image_scanning_configuration {
@@ -117,11 +117,11 @@ resource "aws_ecr_lifecycle_policy" "frontend_finops" {
     rules = [
       {
         rulePriority = 1
-        description  = "Manter apenas as 5 imagens mais recentes para controle de custo FinOps"
+        description  = "Manter as 15 imagens imutaveis mais recentes para rollback e controle FinOps"
         selection = {
           tagStatus   = "any"
           countType   = "imageCountMoreThan"
-          countNumber = 5
+          countNumber = 15
         }
         action = {
           type = "expire"
@@ -350,6 +350,11 @@ resource "aws_ecs_express_gateway_service" "api" {
     min_task_count            = 1
     max_task_count            = 2
   }
+
+  # Evita drift quando o CI/CD atualiza a tag SHA imutável no serviço ativo
+  lifecycle {
+    ignore_changes = [primary_container[0].image]
+  }
 }
 
 resource "aws_ecs_express_gateway_service" "frontend" {
@@ -385,6 +390,11 @@ resource "aws_ecs_express_gateway_service" "frontend" {
     auto_scaling_target_value = 70
     min_task_count            = 1
     max_task_count            = 1
+  }
+
+  # Evita drift quando o CI/CD atualiza a tag SHA imutável no serviço ativo
+  lifecycle {
+    ignore_changes = [primary_container[0].image]
   }
 }
 
