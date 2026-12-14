@@ -93,3 +93,18 @@ output "ecs_scaling_profile" {
     frontend_max_tasks         = local.frontend_max_tasks
   }
 }
+
+output "mlflow_backup_s3_prefix" {
+  description = "Prefixo S3 versionado com lifecycle configurado para dumps pg_dump do MLflow"
+  value       = "s3://${aws_s3_bucket.mlops_storage.bucket}/mlflow-backups"
+}
+
+output "mlflow_rds_endpoint" {
+  description = "Endpoint do Amazon RDS PostgreSQL do MLflow (disponível quando enable_mlflow_cloud_rds = true)"
+  value       = try(aws_db_instance.mlflow[0].endpoint, null)
+}
+
+output "mlflow_rds_master_secret_arn" {
+  description = "ARN do segredo no AWS Secrets Manager gerenciado pelo RDS do MLflow (quando enable_mlflow_cloud_rds = true)"
+  value       = try(aws_db_instance.mlflow[0].master_user_secret[0].secret_arn, null)
+}

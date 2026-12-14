@@ -42,3 +42,12 @@ api_auto_scaling_target_value = 70
 batch_max_concurrent_requests = 4
 # ecs_subnet_ids         = ["subnet-privada-az1", "subnet-privada-az2"]
 # ecs_security_group_ids = ["sg-ecs-tasks"]
+
+# Governança e Backup MLflow (manter enable_mlflow_cloud_rds = false no FinOps local + pg_dump S3)
+mlflow_backup_retention_days            = 90
+mlflow_backup_noncurrent_retention_days = 30
+enable_mlflow_cloud_rds                 = false
+mlflow_rds_instance_class               = "db.t4g.micro"
+mlflow_rds_backup_retention_days        = 7
+# mlflow_rds_multi_az                   = false
+# mlflow_rds_allowed_cidr_blocks        = ["10.0.0.0/16"]

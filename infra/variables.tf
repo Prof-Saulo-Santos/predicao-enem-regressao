@@ -243,3 +243,120 @@ variable "batch_max_concurrent_requests" {
     error_message = "batch_max_concurrent_requests deve ser >= 0."
   }
 }
+
+variable "mlflow_backup_retention_days" {
+  description = "Dias de retenção dos dumps pg_dump do MLflow sob mlflow-backups/ no S3"
+  type        = number
+  default     = 90
+
+  validation {
+    condition     = var.mlflow_backup_retention_days >= 1
+    error_message = "mlflow_backup_retention_days deve ser >= 1."
+  }
+}
+
+variable "mlflow_backup_noncurrent_retention_days" {
+  description = "Dias de retenção de versões não atuais em mlflow-backups/ no S3"
+  type        = number
+  default     = 30
+
+  validation {
+    condition     = var.mlflow_backup_noncurrent_retention_days >= 1
+    error_message = "mlflow_backup_noncurrent_retention_days deve ser >= 1."
+  }
+}
+
+variable "enable_mlflow_cloud_rds" {
+  description = "Provisiona Amazon RDS PostgreSQL 16 gerenciado para o MLflow (manter false no modo FinOps local com Docker + pg_dump para S3)"
+  type        = bool
+  default     = false
+}
+
+variable "mlflow_rds_vpc_id" {
+  description = "VPC ID opcional para o RDS do MLflow (se vazio com enable_mlflow_cloud_rds=true, usa a VPC default da região)"
+  type        = string
+  default     = ""
+}
+
+variable "mlflow_rds_subnet_ids" {
+  description = "Lista de subnets (>= 2 AZs) para o DB Subnet Group do RDS MLflow (se vazia, consulta subnets da VPC default)"
+  type        = list(string)
+  default     = []
+}
+
+variable "mlflow_rds_allowed_cidr_blocks" {
+  description = "Blocos CIDR autorizados na porta TCP/5432 do RDS MLflow"
+  type        = list(string)
+  default     = []
+}
+
+variable "mlflow_rds_allowed_security_group_ids" {
+  description = "Security Groups autorizados na porta TCP/5432 do RDS MLflow"
+  type        = list(string)
+  default     = []
+}
+
+variable "mlflow_rds_engine_version" {
+  description = "Versão do PostgreSQL gerenciado no RDS para o MLflow (alinhada ao postgres:16-alpine local)"
+  type        = string
+  default     = "16"
+}
+
+variable "mlflow_rds_instance_class" {
+  description = "Classe da instância RDS PostgreSQL do MLflow (db.t4g.micro para custo mínimo FinOps)"
+  type        = string
+  default     = "db.t4g.micro"
+}
+
+variable "mlflow_rds_allocated_storage" {
+  description = "Armazenamento inicial em GiB (gp3) do RDS PostgreSQL do MLflow"
+  type        = number
+  default     = 20
+}
+
+variable "mlflow_rds_max_allocated_storage" {
+  description = "Teto de storage autoscaling em GiB do RDS PostgreSQL do MLflow"
+  type        = number
+  default     = 50
+}
+
+variable "mlflow_rds_db_name" {
+  description = "Nome inicial do banco PostgreSQL no RDS para o MLflow"
+  type        = string
+  default     = "mlflow_equidade"
+}
+
+variable "mlflow_rds_username" {
+  description = "Usuário master do RDS PostgreSQL do MLflow (senha gerenciada automaticamente via Secrets Manager)"
+  type        = string
+  default     = "mlflow"
+}
+
+variable "mlflow_rds_multi_az" {
+  description = "Habilita replicação síncrona Multi-AZ no RDS do MLflow"
+  type        = bool
+  default     = false
+}
+
+variable "mlflow_rds_backup_retention_days" {
+  description = "Retenção em dias dos backups automatizados e PITR nativos do Amazon RDS (1 a 35)"
+  type        = number
+  default     = 7
+
+  validation {
+    condition     = var.mlflow_rds_backup_retention_days >= 1 && var.mlflow_rds_backup_retention_days <= 35
+    error_message = "mlflow_rds_backup_retention_days deve estar entre 1 e 35."
+  }
+}
+
+variable "mlflow_rds_deletion_protection" {
+  description = "Ativa proteção contra exclusão acidental (deletion_protection) no RDS (habilitar em produção contínua)"
+  type        = bool
+  default     = false
+}
+
+variable "mlflow_rds_skip_final_snapshot" {
+  description = "Define se o snapshot final é pulado ao desligar o RDS (false recomendado para preservar metadados)"
+  type        = bool
+  default     = false
+}

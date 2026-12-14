@@ -176,3 +176,39 @@ docker compose rm -f enem-api prometheus grafana
    terraform -chdir=infra/bootstrap-state apply
    terraform -chdir=infra init -migrate-state -backend-config=backend.hcl
    ```
+
+---
+
+## 5. Governança e Backup do MLflow PostgreSQL (`pg_dump` -> S3 e RDS Opt-in)
+
+Para eliminar o ponto único de falha do volume Docker local (`predicao_enem_postgres_mlflow_data`) mantendo custo zero fora da nuvem:
+
+1. **Executar backup manual ou agendado do PostgreSQL local do MLflow para o S3 (`SSE-AES256` + `.sha256`):**
+   ```bash
+   # Simulação (dry-run)
+   ./scripts/backup_mlflow_pg.sh --dry-run
+
+   # Backup real do container Docker local para s3://tcc-enem-equidade-mlops-703671922740/mlflow-backups/
+   ./scripts/backup_mlflow_pg.sh
+
+   # Alternativa local sem upload S3 (gravando em ./backups/mlflow, ignorado no Git)
+   ./scripts/backup_mlflow_pg.sh --local-only --keep-local ./backups/mlflow
+   ```
+   *(Agendamento sugerido em `crontab -e` para execução diária às `03:00`:)*
+   ```cron
+   0 3 * * * /home/saulo/mba/tcc/predicao-enem-regressao/scripts/backup_mlflow_pg.sh >> /tmp/mlflow_pg_backup.log 2>&1
+   ```
+   *(O bucket S3 possui regra de ciclo de vida configurada no Terraform expirando backups após `90` dias e versões não atuais após `30` dias, sem afetar `dvc-store/` nem `mlflow-artifacts/`.)*
+
+2. **Listar dumps no S3 e testar *restore* com verificação obrigatória de `SHA-256`:**
+   ```bash
+   .venv/bin/python -m scripts.mlflow_pg_backup list
+   .venv/bin/python -m scripts.mlflow_pg_backup restore --latest --yes
+   ```
+
+3. *(Opcional — Nuvem Gerenciada):* **Ativar Amazon RDS PostgreSQL 16 para o MLflow (`enable_mlflow_cloud_rds=true`):**
+   ```bash
+   terraform -chdir=infra apply -var="enable_mlflow_cloud_rds=true"
+   terraform -chdir=infra output mlflow_rds_endpoint
+   ```
+   *(Provisiona `db.t4g.micro` privado em sub-redes da VPC, criptografado com senha gerenciada no AWS Secrets Manager, `backup_retention_period = 7` dias e logs no CloudWatch; desligue com `-var="enable_mlflow_cloud_rds=false"` para preservar o perfil FinOps.)*

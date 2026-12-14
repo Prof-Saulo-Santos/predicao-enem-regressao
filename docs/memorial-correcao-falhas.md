@@ -19,7 +19,7 @@ Este memorial registra cronologicamente todas as correções planejadas em [anal
 | **F04** | Fase 3 | Hardening de borda (WAF, auth, `/metrics` privado, Service Connect, CORS/XSRF) | ✅ Concluída | `14/12/2026` |
 | **F07** | Fase 3 | Parametrização `min_task_count` para redundância real Multi-AZ | ✅ Concluída | `14/12/2026` |
 | **F08** | Fase 3 | Calibração de RAM e *Auto Scaling* complementar para lotes de 10.000 linhas | ✅ Concluída | `14/12/2026` |
-| **F10** | Fase 4 | Backup automatizado `pg_dump` do MLflow para S3 / módulo RDS | ⏳ Pendente | — |
+| **F10** | Fase 4 | Backup automatizado `pg_dump` do MLflow para S3 / módulo RDS | ✅ Concluída | `14/12/2026` |
 
 ---
 
@@ -1210,3 +1210,193 @@ def _batch_admission_slot() -> Iterator[bool]:
 * `.venv/bin/ruff check src tests scripts/verify_ecs_express_deploy.py frontend/app.py` — `All checks passed!`
 * `.venv/bin/mypy src/api tests scripts/verify_ecs_express_deploy.py` — `Success: no issues found in 10 source files`
 * `.venv/bin/pytest -v` — **`47 passed`** (`1 warning`, incluindo paridade/`tracemalloc` em 10.000 linhas e *backpressure* `503`).
+
+---
+
+### Fase 4 — Governança de Dados, Backup Contínuo do MLflow e Observabilidade em Escala
+
+#### Correção F10 — Backup automatizado `pg_dump` do MLflow para S3 e módulo RDS PostgreSQL opt-in
+
+* **Arquivos alterados:** [`scripts/mlflow_pg_backup.py`](../scripts/mlflow_pg_backup.py), [`scripts/backup_mlflow_pg.sh`](../scripts/backup_mlflow_pg.sh), [`infra/mlflow_rds.tf`](../infra/mlflow_rds.tf), [`infra/variables.tf`](../infra/variables.tf), [`infra/outputs.tf`](../infra/outputs.tf), [`infra/terraform.tfvars.example`](../infra/terraform.tfvars.example), [`.github/workflows/deploy.yml`](../.github/workflows/deploy.yml), [`.gitignore`](../.gitignore), [`docs/guia_testes_e_operacao.md`](../docs/guia_testes_e_operacao.md), [`tests/test_mlflow_backup.py`](../tests/test_mlflow_backup.py)
+
+##### O que tínhamos antes da alteração
+Em [`docker-compose.yml`](../docker-compose.yml#L62-L97), apenas os artefatos de experimentos do MLflow seguiam para o Amazon S3 (`s3://tcc-enem-equidade-mlops-703671922740/mlflow-artifacts`), enquanto todo o banco relacional de metadados (métricas, parâmetros, runs e Model Registry no PostgreSQL `predicao-enem-mlflow-postgres`, banco `mlflow_equidade`, porta `5433`) residia exclusivamente no volume Docker local `predicao_enem_postgres_mlflow_data`, sem rotina automatizada de `pg_dump`/restore para o S3, sem regra de ciclo de vida S3 em [`infra/main.tf`](../infra/main.tf#L34-L68) e sem opção de RDS PostgreSQL gerenciado no Terraform.
+
+##### Trecho de código do arquivo original
+
+`docker-compose.yml` (persistência restrita a volume local sem rotina de backup S3):
+```yaml
+  postgres:
+    image: postgres:16-alpine
+    container_name: predicao-enem-mlflow-postgres
+    profiles: ["mlops"]
+    ports:
+      - "${MLFLOW_PG_PORT:-5433}:5432"
+    environment:
+      - POSTGRES_USER=${MLFLOW_PG_USER:-mlflow}
+      - POSTGRES_PASSWORD=${MLFLOW_PG_PASSWORD:-mlflow}
+      - POSTGRES_DB=${MLFLOW_PG_DB:-mlflow_equidade}
+    volumes:
+      - predicao_enem_postgres_mlflow_data:/var/lib/postgresql/data
+```
+
+`infra/main.tf` (bucket S3 sem `aws_s3_bucket_lifecycle_configuration` para `mlflow-backups/` e sem recurso RDS opt-in):
+```hcl
+resource "aws_s3_bucket" "mlops_storage" {
+  bucket        = local.bucket_name
+  force_destroy = false # Protege dados DVC e artefatos MLflow contra exclusão acidental
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+```
+
+##### Trecho de código alterado
+
+`scripts/mlflow_pg_backup.py` (dump portável comprimido com `SHA-256` e suporte seguro `docker`/`direct` sem expor senha na CLI):
+```python
+def _build_pg_dump_command(cfg: BackupConfig) -> Tuple[List[str], Dict[str, str]]:
+    """Constrói comando `pg_dump` e variáveis seguras de ambiente conforme o modo."""
+    pg_args = [
+        "pg_dump",
+        "--format=plain",
+        "--no-owner",
+        "--no-acl",
+        "--clean",
+        "--if-exists",
+        "-U",
+        cfg.pg_user,
+        cfg.pg_db,
+    ]
+    env = dict(os.environ)
+    if cfg.connection_mode == "docker":
+        cmd = [
+            "docker",
+            "exec",
+            "-i",
+            "-e",
+            f"PGPASSWORD={cfg.pg_password}",
+            cfg.container_name,
+            *pg_args,
+        ]
+        return cmd, env
+
+    if cfg.connection_mode == "direct":
+        env["PGPASSWORD"] = cfg.pg_password
+        if cfg.pg_sslmode:
+            env["PGSSLMODE"] = cfg.pg_sslmode
+        cmd = [
+            pg_args[0],
+            "-h",
+            cfg.pg_host,
+            "-p",
+            str(cfg.pg_port),
+            *pg_args[1:],
+        ]
+        return cmd, env
+...
+        raw_bytes = _dump_postgres_to_gzip(cfg, dump_path)
+        sha256_hex = compute_sha256(dump_path)
+        sha_path.write_text(f"{sha256_hex}  {filename}\n", encoding="utf-8")
+
+        if not local_only:
+            _run_aws_cli(
+                ["s3", "cp", str(dump_path), s3_dump_uri, "--sse", "AES256", "--only-show-errors"],
+                region=cfg.aws_region,
+            )
+            _run_aws_cli(
+                ["s3", "cp", str(sha_path), s3_sha_uri, "--sse", "AES256", "--only-show-errors"],
+                region=cfg.aws_region,
+            )
+```
+
+`scripts/backup_mlflow_pg.sh` (wrapper cron-friendly com carregamento automático de `.env`):
+```bash
+if [[ -f "${REPO_ROOT}/.env" ]]; then
+  set -a
+  # shellcheck disable=SC1091
+  source "${REPO_ROOT}/.env"
+  set +a
+fi
+
+PYTHON_BIN="${REPO_ROOT}/.venv/bin/python"
+if [[ ! -x "${PYTHON_BIN}" ]]; then
+  PYTHON_BIN="$(command -v python3)"
+fi
+
+cd "${REPO_ROOT}"
+exec "${PYTHON_BIN}" -m scripts.mlflow_pg_backup backup "$@"
+```
+
+`infra/mlflow_rds.tf` (lifecycle S3 de `90` dias para backups + RDS PostgreSQL `16` opt-in com Secrets Manager):
+```hcl
+resource "aws_s3_bucket_lifecycle_configuration" "mlflow_backups_retention" {
+  bucket     = aws_s3_bucket.mlops_storage.id
+  depends_on = [aws_s3_bucket_versioning.mlops_storage]
+
+  rule {
+    id     = "mlflow-pg-backups-retention"
+    status = "Enabled"
+
+    filter {
+      prefix = "mlflow-backups/"
+    }
+
+    expiration {
+      days = var.mlflow_backup_retention_days
+    }
+
+    noncurrent_version_expiration {
+      noncurrent_days = var.mlflow_backup_noncurrent_retention_days
+    }
+  }
+}
+...
+resource "aws_db_instance" "mlflow" {
+  count = var.enable_mlflow_cloud_rds ? 1 : 0
+
+  identifier                      = "${var.project_name}-mlflow-pg"
+  engine                          = "postgres"
+  engine_version                  = var.mlflow_rds_engine_version
+  instance_class                  = var.mlflow_rds_instance_class
+  allocated_storage               = var.mlflow_rds_allocated_storage
+  max_allocated_storage           = var.mlflow_rds_max_allocated_storage
+  storage_type                    = "gp3"
+  storage_encrypted               = true
+  db_name                         = var.mlflow_rds_db_name
+  username                        = var.mlflow_rds_username
+  manage_master_user_password     = true
+  db_subnet_group_name            = aws_db_subnet_group.mlflow[0].name
+  vpc_security_group_ids          = [aws_security_group.mlflow_rds[0].id]
+  publicly_accessible             = false
+  multi_az                        = var.mlflow_rds_multi_az
+  backup_retention_period         = var.mlflow_rds_backup_retention_days
+  backup_window                   = "03:00-04:00"
+  maintenance_window              = "sun:04:30-sun:05:30"
+  copy_tags_to_snapshot           = true
+  deletion_protection             = var.mlflow_rds_deletion_protection
+  skip_final_snapshot             = var.mlflow_rds_skip_final_snapshot
+  final_snapshot_identifier       = var.mlflow_rds_skip_final_snapshot ? null : "${var.project_name}-mlflow-final"
+  enabled_cloudwatch_logs_exports = ["postgresql", "upgrade"]
+}
+```
+
+##### Como ficou após a alteração
+1. **Pipeline `pg_dump` -> `.sql.gz` + `.sha256` -> S3 (`SSE-AES256`):** [`scripts/mlflow_pg_backup.py`](../scripts/mlflow_pg_backup.py) e [`scripts/backup_mlflow_pg.sh`](../scripts/backup_mlflow_pg.sh) automatizam backups diários (compatíveis com `cron`) e restores (`--latest` ou `--s3-key` + `--yes`), abortando em falha/vazio do `pg_dump` e validando `SHA-256` antes de tocar no banco (*fail-closed*).
+2. **Retenção automática S3 sem custo adicional (`$0,00`):** [`infra/mlflow_rds.tf`](../infra/mlflow_rds.tf) aplica expiração em `90` dias (e `30` dias para versões não atuais) exclusivamente sobre o prefixo `mlflow-backups/`, preservando intactos `dvc-store/` e `mlflow-artifacts/`.
+3. **Amazon RDS PostgreSQL 16 opt-in FinOps (`enable_mlflow_cloud_rds = false`):** quando ativado na nuvem, provisiona instância `db.t4g.micro` privada em VPC (`publicly_accessible = false`), criptografada em repouso, com senha gerenciada no AWS Secrets Manager (`manage_master_user_password = true`), backups automatizados de `7` dias e logs exportados ao CloudWatch.
+4. **Governança e CI/CD:** adicionado passo a passo operacional em [`docs/guia_testes_e_operacao.md`](../docs/guia_testes_e_operacao.md), `backups/` ao `.gitignore`, inclusão de `scripts/mlflow_pg_backup.py` no `deploy.yml` (`ruff` e `mypy`) e 7 testes unitários/contrato em [`tests/test_mlflow_backup.py`](../tests/test_mlflow_backup.py).
+
+##### Validação Executada
+* `bash -n scripts/backup_mlflow_pg.sh` — sintaxe shell válida.
+* `terraform -chdir=infra fmt -check -recursive` e `terraform -chdir=infra validate` — `Success! The configuration is valid.`
+* `.venv/bin/python -c "import yaml; yaml.safe_load(open('.github/workflows/deploy.yml')); print('YAML OK')"` — `YAML OK`
+* `.venv/bin/ruff check src tests scripts/verify_ecs_express_deploy.py scripts/mlflow_pg_backup.py frontend/app.py` — `All checks passed!`
+* `.venv/bin/mypy src/api tests scripts/verify_ecs_express_deploy.py scripts/mlflow_pg_backup.py` — `Success: no issues found in 12 source files`
+* `.venv/bin/pytest -v` — **`54 passed, 1 warning in 7.13s`** (todos os 7 testes novos da F10 + 47 anteriores aprovados).
+
+---
+
+## Status Final do Plano: 12 / 12 Correções Concluídas ✅
+Todas as fases previstas em [analise_falhas_aws_e_plano_correcao.pdf](analise_falhas_aws_e_plano_correcao.pdf) (`F01` a `F12`) encontram-se implementadas, validadas e commitadas individualmente no repositório.
