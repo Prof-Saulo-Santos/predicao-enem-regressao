@@ -4,6 +4,7 @@ import hashlib
 import json
 import re
 import time
+import tracemalloc
 from pathlib import Path
 from typing import Any, Dict, List
 
@@ -348,6 +349,42 @@ def test_sla_latencia_batch_1000_candidatos_abaixo_de_500ms() -> None:
     assert len(preds) == 1000
     assert all(np.isfinite(p) and 200.0 <= p <= 950.0 for p in preds)
     assert elapsed_ms < 500.0
+
+
+def test_batch_10000_chunking_mantem_paridade_e_teto_de_memoria() -> None:
+    """Valida chunking interno (2.000) em lote máximo (10.000) com pico de RAM contido."""
+    manager = ModelManager.get_instance()
+    if not manager.is_loaded():
+        manager.load()
+
+    prototipos = [
+        _construir_candidato(
+            RENDA_PER_CAPITA=0.5 + (i % 8) * 0.75,
+            Q024=i % 5,
+            TP_ANO_CONCLUIU=0,
+            TP_LINGUA=i % 2,
+            TP_COR_RACA=i % 7,
+            Q002=i % 8,
+            TP_ENSINO_COD=1,
+            TP_ESCOLA=2 if i % 3 else 3,
+        )
+        for i in range(50)
+    ]
+    lote_10000 = prototipos * 200
+
+    _ = manager.predict_batch(prototipos)
+
+    tracemalloc.start()
+    try:
+        preds_chunked = manager.predict_batch(lote_10000, chunk_size=2000)
+        _, peak_bytes = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+
+    preds_unico = manager.predict_batch(lote_10000, chunk_size=10000)
+    assert len(preds_chunked) == 10000
+    assert preds_chunked == preds_unico
+    assert peak_bytes < 64 * 1024 * 1024
 
 
 def test_monitoring_stack_prometheus_e_grafana_13_paineis_consistentes() -> None:

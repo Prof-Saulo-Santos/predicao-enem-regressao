@@ -194,14 +194,37 @@ class ModelManager:
         pred = self.model.predict(df)[0]
         return round(float(pred), 2)
 
-    def predict_batch(self, candidatos: List[CandidatoInput]) -> List[float]:
-        """Executa a predição vetorial para um lote de candidatos."""
+    def predict_batch(
+        self,
+        candidatos: List[CandidatoInput],
+        chunk_size: Optional[int] = None,
+    ) -> List[float]:
+        """Executa a predição vetorial em sub-chunks para conter picos de RAM em lotes."""
         if not self.is_loaded():
             raise RuntimeError("O modelo ainda não foi carregado na memória.")
 
-        df = self._preparar_dataframe(candidatos)
-        preds = self.model.predict(df)
-        return [round(float(p), 2) for p in preds]
+        if not candidatos:
+            return []
+
+        raw_chunk = (
+            chunk_size
+            if chunk_size is not None
+            else int(os.getenv("BATCH_CHUNK_SIZE", "2000") or "2000")
+        )
+        effective_chunk = max(1, raw_chunk)
+
+        if len(candidatos) <= effective_chunk:
+            df = self._preparar_dataframe(candidatos)
+            preds = self.model.predict(df)
+            return [round(float(p), 2) for p in preds]
+
+        resultados: List[float] = []
+        for inicio in range(0, len(candidatos), effective_chunk):
+            bloco = candidatos[inicio : inicio + effective_chunk]
+            df_bloco = self._preparar_dataframe(bloco)
+            preds_bloco = self.model.predict(df_bloco)
+            resultados.extend(round(float(p), 2) for p in preds_bloco)
+        return resultados
 
     def get_info(self) -> Dict[str, Any]:
         """Retorna informações estruturadas de governança a partir do Model Card."""

@@ -403,11 +403,21 @@ resource "aws_ecs_express_gateway_service" "api" {
       name  = "RATE_LIMIT_RPM"
       value = tostring(var.api_rate_limit_rpm)
     }
+
+    environment {
+      name  = "BATCH_MAX_CONCURRENT_REQUESTS"
+      value = tostring(var.batch_max_concurrent_requests)
+    }
+
+    environment {
+      name  = "BATCH_CHUNK_SIZE"
+      value = "2000"
+    }
   }
 
   scaling_target {
-    auto_scaling_metric       = "AVERAGE_CPU"
-    auto_scaling_target_value = 70
+    auto_scaling_metric       = var.api_auto_scaling_metric
+    auto_scaling_target_value = var.api_auto_scaling_target_value
     min_task_count            = local.api_min_tasks
     max_task_count            = local.api_max_tasks
   }

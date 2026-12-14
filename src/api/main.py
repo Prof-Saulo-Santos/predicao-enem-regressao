@@ -9,9 +9,9 @@ import os
 import secrets
 import time
 from collections import defaultdict, deque
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from threading import Lock
-from typing import AsyncGenerator, Awaitable, Callable, Deque, Dict
+from typing import AsyncGenerator, Awaitable, Callable, Deque, Dict, Iterator
 
 from fastapi import FastAPI, HTTPException, Request, Response, status
 from fastapi.exception_handlers import request_validation_exception_handler
@@ -43,12 +43,38 @@ _RATE_LIMITED_PATHS = {"/predict", "/predict/batch"}
 
 _RATE_LOCK = Lock()
 _RATE_WINDOWS: Dict[str, Deque[float]] = defaultdict(deque)
+_BATCH_INFLIGHT_LOCK = Lock()
+_batch_inflight = 0
 
 
 def reset_rate_limit_state() -> None:
     """Limpa janelas de rate limit em memória (útil para isolamento de testes)."""
     with _RATE_LOCK:
         _RATE_WINDOWS.clear()
+
+
+@contextmanager
+def _batch_admission_slot() -> Iterator[bool]:
+    """Controla concorrência máxima de lotes em memória para prevenir OOMKilled."""
+    global _batch_inflight
+    raw_max = os.getenv("BATCH_MAX_CONCURRENT_REQUESTS", "0").strip()
+    try:
+        max_concurrent = int(raw_max)
+    except ValueError:
+        max_concurrent = 0
+
+    acquired = False
+    with _BATCH_INFLIGHT_LOCK:
+        if max_concurrent <= 0 or _batch_inflight < max_concurrent:
+            _batch_inflight += 1
+            acquired = True
+
+    try:
+        yield acquired
+    finally:
+        if acquired:
+            with _BATCH_INFLIGHT_LOCK:
+                _batch_inflight = max(0, _batch_inflight - 1)
 
 
 def _is_truthy(env_name: str, default: str) -> bool:
@@ -319,25 +345,33 @@ def predict_batch(payload: BatchCandidatosInput) -> BatchPredictionOutput:
             detail="O modelo preditivo não está carregado.",
         )
 
-    t_inicio = time.perf_counter()
-    try:
-        predicoes = manager.predict_batch(payload.candidatos)
-        duracao = time.perf_counter() - t_inicio
-        tempo_ms = round(duracao * 1000.0, 2)
-        record_inference(
-            mode="batch",
-            candidatos=payload.candidatos,
-            predictions=predicoes,
-            duration_seconds=duracao,
-        )
+    with _batch_admission_slot() as slot_ok:
+        if not slot_ok:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Capacidade máxima de lotes concorrentes atingida; tente novamente.",
+                headers={"Retry-After": "2"},
+            )
 
-        return BatchPredictionOutput(
-            total_candidatos=len(predicoes),
-            predicoes=predicoes,
-            tempo_inferencia_ms=tempo_ms,
-        )
-    except Exception as exc:
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Erro interno durante a inferência em lote: {str(exc)}",
-        ) from exc
+        t_inicio = time.perf_counter()
+        try:
+            predicoes = manager.predict_batch(payload.candidatos)
+            duracao = time.perf_counter() - t_inicio
+            tempo_ms = round(duracao * 1000.0, 2)
+            record_inference(
+                mode="batch",
+                candidatos=payload.candidatos,
+                predictions=predicoes,
+                duration_seconds=duracao,
+            )
+
+            return BatchPredictionOutput(
+                total_candidatos=len(predicoes),
+                predicoes=predicoes,
+                tempo_inferencia_ms=tempo_ms,
+            )
+        except Exception as exc:
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail=f"Erro interno durante a inferência em lote: {str(exc)}",
+            ) from exc

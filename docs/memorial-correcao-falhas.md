@@ -18,7 +18,7 @@ Este memorial registra cronologicamente todas as correções planejadas em [anal
 | **F11** | Fase 2 | Menor privilégio IAM (ARNs específicos) na role OIDC do GitHub Actions | ✅ Concluída | `14/12/2026` |
 | **F04** | Fase 3 | Hardening de borda (WAF, auth, `/metrics` privado, Service Connect, CORS/XSRF) | ✅ Concluída | `14/12/2026` |
 | **F07** | Fase 3 | Parametrização `min_task_count` para redundância real Multi-AZ | ✅ Concluída | `14/12/2026` |
-| **F08** | Fase 3 | Calibração de RAM e *Auto Scaling* complementar para lotes de 10.000 linhas | ⏳ Pendente | — |
+| **F08** | Fase 3 | Calibração de RAM e *Auto Scaling* complementar para lotes de 10.000 linhas | ✅ Concluída | `14/12/2026` |
 | **F10** | Fase 4 | Backup automatizado `pg_dump` do MLflow para S3 / módulo RDS | ⏳ Pendente | — |
 
 ---
@@ -1065,3 +1065,148 @@ locals {
 ##### Validação Executada
 * `terraform -chdir=infra fmt -check -recursive` e `terraform -chdir=infra validate` — `Success! The configuration is valid.`
 * `.venv/bin/pytest -v` — **`45 passed`** (`100%`).
+
+---
+
+#### Correção F08 — Calibração de RAM e *Auto Scaling* complementar para lotes de 10.000 linhas
+
+* **Arquivos alterados:** [`src/api/model_loader.py`](../src/api/model_loader.py), [`src/api/main.py`](../src/api/main.py), [`infra/main.tf`](../infra/main.tf), [`infra/variables.tf`](../infra/variables.tf), [`infra/terraform.tfvars.example`](../infra/terraform.tfvars.example), [`tests/test_model_inference.py`](../tests/test_model_inference.py), [`tests/test_api_contract.py`](../tests/test_api_contract.py)
+
+##### O que tínhamos antes da alteração
+O endpoint `/predict/batch` aceita lotes de até 10.000 candidatos (`BatchCandidatosInput`), mas `ModelManager.predict_batch` materializava toda a lista em um único `pandas.DataFrame` de uma só vez sem fatiamento e não existia limite de requisições em lote simultâneas por container (`BATCH_MAX_CONCURRENT_REQUESTS`). Além disso, `aws_ecs_express_gateway_service.api` em `infra/main.tf` fixava `auto_scaling_metric = "AVERAGE_CPU"`, fazendo o escalonamento ignorar pressão de memória antes de um eventual `OOMKilled`.
+
+##### Trecho de código do arquivo original
+
+`src/api/model_loader.py` (processamento monolítico sem *chunking*):
+```python
+    def predict_batch(self, candidatos: List[CandidatoInput]) -> List[float]:
+        """Executa a predição vetorial para um lote de candidatos."""
+        if not self.is_loaded():
+            raise RuntimeError("O modelo ainda não foi carregado na memória.")
+
+        df = self._preparar_dataframe(candidatos)
+        preds = self.model.predict(df)
+        return [round(float(p), 2) for p in preds]
+```
+
+`src/api/main.py` (`/predict/batch` sem trava de concorrência):
+```python
+    t_inicio = time.perf_counter()
+    try:
+        predicoes = manager.predict_batch(payload.candidatos)
+        duracao = time.perf_counter() - t_inicio
+```
+
+`infra/main.tf` (*scaling* acoplado exclusivamente a CPU):
+```hcl
+  scaling_target {
+    auto_scaling_metric       = "AVERAGE_CPU"
+    auto_scaling_target_value = 70
+    min_task_count            = local.api_min_tasks
+    max_task_count            = local.api_max_tasks
+  }
+```
+
+##### Trecho de código alterado
+
+`src/api/model_loader.py` (inferência vetorial em *sub-chunks* configuráveis):
+```python
+    def predict_batch(
+        self,
+        candidatos: List[CandidatoInput],
+        chunk_size: Optional[int] = None,
+    ) -> List[float]:
+        """Executa a predição vetorial em sub-chunks para conter picos de RAM em lotes."""
+        if not self.is_loaded():
+            raise RuntimeError("O modelo ainda não foi carregado na memória.")
+
+        if not candidatos:
+            return []
+
+        raw_chunk = (
+            chunk_size
+            if chunk_size is not None
+            else int(os.getenv("BATCH_CHUNK_SIZE", "2000") or "2000")
+        )
+        effective_chunk = max(1, raw_chunk)
+
+        if len(candidatos) <= effective_chunk:
+            df = self._preparar_dataframe(candidatos)
+            preds = self.model.predict(df)
+            return [round(float(p), 2) for p in preds]
+
+        resultados: List[float] = []
+        for inicio in range(0, len(candidatos), effective_chunk):
+            bloco = candidatos[inicio : inicio + effective_chunk]
+            df_bloco = self._preparar_dataframe(bloco)
+            preds_bloco = self.model.predict(df_bloco)
+            resultados.extend(round(float(p), 2) for p in preds_bloco)
+        return resultados
+```
+
+`src/api/main.py` (semáforo de admissão em lote com *backpressure* `503`):
+```python
+@contextmanager
+def _batch_admission_slot() -> Iterator[bool]:
+    """Controla concorrência máxima de lotes em memória para prevenir OOMKilled."""
+    global _batch_inflight
+    raw_max = os.getenv("BATCH_MAX_CONCURRENT_REQUESTS", "0").strip()
+    try:
+        max_concurrent = int(raw_max)
+    except ValueError:
+        max_concurrent = 0
+
+    acquired = False
+    with _BATCH_INFLIGHT_LOCK:
+        if max_concurrent <= 0 or _batch_inflight < max_concurrent:
+            _batch_inflight += 1
+            acquired = True
+
+    try:
+        yield acquired
+    finally:
+        if acquired:
+            with _BATCH_INFLIGHT_LOCK:
+                _batch_inflight = max(0, _batch_inflight - 1)
+...
+    with _batch_admission_slot() as slot_ok:
+        if not slot_ok:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="Capacidade máxima de lotes concorrentes atingida; tente novamente.",
+                headers={"Retry-After": "2"},
+            )
+```
+
+`infra/main.tf` (*Auto Scaling* orientado a `AVERAGE_MEMORY` e variáveis de contenção no container):
+```hcl
+    environment {
+      name  = "BATCH_MAX_CONCURRENT_REQUESTS"
+      value = tostring(var.batch_max_concurrent_requests)
+    }
+
+    environment {
+      name  = "BATCH_CHUNK_SIZE"
+      value = "2000"
+    }
+  }
+
+  scaling_target {
+    auto_scaling_metric       = var.api_auto_scaling_metric
+    auto_scaling_target_value = var.api_auto_scaling_target_value
+    min_task_count            = local.api_min_tasks
+    max_task_count            = local.api_max_tasks
+  }
+```
+
+##### Como ficou após a alteração
+1. **Fatiamento determinístico de lotes (`BATCH_CHUNK_SIZE = 2000`):** `ModelManager.predict_batch` passou a processar lotes acima de `effective_chunk` em blocos sequenciais, evitando alocação única de DataFrames gigantes na RAM e preservando exatamente as mesmas notas arredondadas do processamento em bloco único.
+2. **Controle de admissão anti-`OOMKilled` (`BATCH_MAX_CONCURRENT_REQUESTS`):** o endpoint `/predict/batch` usa `_batch_admission_slot()` com `_BATCH_INFLIGHT_LOCK`; excedido o limite do container (`4` no ECS), devolve `HTTP 503` com `Retry-After: 2` para que o *load balancer*/cliente repita a chamada sem derrubar o worker por falta de memória, liberando o slot no bloco `finally`.
+3. **Auto Scaling por memória no ECS Express Mode:** `infra/variables.tf` e `infra/main.tf` passaram a parametrizar `api_auto_scaling_metric` (padrão `AVERAGE_MEMORY`, aceitando também `AVERAGE_CPU` e `REQUEST_COUNT_PER_TARGET`) com alvo padrão de `70%` (`api_auto_scaling_target_value = 70`), reagindo diretamente à pressão de RAM.
+4. **Cobertura de regressão:** os testes [`test_batch_10000_chunking_mantem_paridade_e_teto_de_memoria`](../tests/test_model_inference.py#L354-L387) (usando `tracemalloc` com teto `< 64 MiB` para 10.000 candidatos) e [`test_batch_limite_concorrencia_retorna_503_sem_vazar_slot`](../tests/test_api_contract.py#L472-L500) validam o comportamento em CI.
+
+##### Validação Executada
+* `terraform -chdir=infra fmt -check -recursive` e `terraform -chdir=infra validate` — `Success! The configuration is valid.`
+* `.venv/bin/ruff check src tests scripts/verify_ecs_express_deploy.py frontend/app.py` — `All checks passed!`
+* `.venv/bin/mypy src/api tests scripts/verify_ecs_express_deploy.py` — `Success: no issues found in 10 source files`
+* `.venv/bin/pytest -v` — **`47 passed`** (`1 warning`, incluindo paridade/`tracemalloc` em 10.000 linhas e *backpressure* `503`).

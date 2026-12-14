@@ -210,3 +210,36 @@ variable "frontend_max_task_count" {
     error_message = "frontend_max_task_count deve ser maior ou igual a 1."
   }
 }
+
+variable "api_auto_scaling_metric" {
+  description = "Métrica de Auto Scaling da API no ECS Express Mode (AVERAGE_MEMORY, AVERAGE_CPU ou REQUEST_COUNT_PER_TARGET)"
+  type        = string
+  default     = "AVERAGE_MEMORY"
+
+  validation {
+    condition     = contains(["AVERAGE_CPU", "AVERAGE_MEMORY", "REQUEST_COUNT_PER_TARGET"], var.api_auto_scaling_metric)
+    error_message = "api_auto_scaling_metric deve ser AVERAGE_CPU, AVERAGE_MEMORY ou REQUEST_COUNT_PER_TARGET."
+  }
+}
+
+variable "api_auto_scaling_target_value" {
+  description = "Valor alvo para a métrica de Auto Scaling da API no ECS Express Mode (ex.: 70% de memória/CPU)"
+  type        = number
+  default     = 70
+
+  validation {
+    condition     = var.api_auto_scaling_target_value >= 1
+    error_message = "api_auto_scaling_target_value deve ser >= 1."
+  }
+}
+
+variable "batch_max_concurrent_requests" {
+  description = "Limite de requisições /predict/batch simultâneas por container API (0 desabilita)"
+  type        = number
+  default     = 4
+
+  validation {
+    condition     = var.batch_max_concurrent_requests >= 0
+    error_message = "batch_max_concurrent_requests deve ser >= 0."
+  }
+}

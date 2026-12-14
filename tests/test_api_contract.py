@@ -467,3 +467,34 @@ def test_hardening_borda_auth_metrics_docs_e_rate_limit(
         )
     finally:
         reset_rate_limit_state()
+
+
+def test_batch_limite_concorrencia_retorna_503_sem_vazar_slot(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Garante backpressure 503 quando lotes concorrentes excedem BATCH_MAX_CONCURRENT_REQUESTS."""
+    monkeypatch.setenv("BATCH_MAX_CONCURRENT_REQUESTS", "1")
+    manager = ModelManager.get_instance()
+    original_predict_batch = manager.predict_batch
+    respostas_concorrentes: list[int] = []
+    retry_headers: list[str] = []
+
+    def _predict_batch_com_concorrencia(candidatos: list[Any]) -> list[float]:
+        # Dispara segunda requisição enquanto a primeira ainda ocupa o único slot
+        if not respostas_concorrentes:
+            resp_dup = client.post("/predict/batch", json={"candidatos": [_payload_concluinte()]})
+            respostas_concorrentes.append(resp_dup.status_code)
+            retry_headers.append(resp_dup.headers.get("retry-after", ""))
+        return original_predict_batch(candidatos)
+
+    monkeypatch.setattr(manager, "predict_batch", _predict_batch_com_concorrencia)
+
+    resp_ok = client.post("/predict/batch", json={"candidatos": [_payload_concluinte()]})
+    assert resp_ok.status_code == 200
+    assert respostas_concorrentes == [503]
+    assert retry_headers == ["2"]
+
+    # Após concluir, o slot deve ter sido liberado normalmente
+    resp_pos = client.post("/predict/batch", json={"candidatos": [_payload_concluinte()]})
+    assert resp_pos.status_code == 200
