@@ -1,0 +1,6 @@
+# Copie para infra/backend.hcl (ignorado pelo Git) após executar infra/bootstrap-state/
+bucket       = "tcc-enem-equidade-tfstate-703671922740"
+key          = "predicao-enem-regressao/infra/terraform.tfstate"
+region       = "us-east-1"
+encrypt      = true
+use_lockfile = true

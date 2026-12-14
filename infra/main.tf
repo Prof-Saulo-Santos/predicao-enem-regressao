@@ -24,7 +24,11 @@ locals {
 # ==============================================================================
 resource "aws_s3_bucket" "mlops_storage" {
   bucket        = local.bucket_name
-  force_destroy = true # Permite teardown completo via terraform destroy pós-banca
+  force_destroy = false # Protege dados DVC e artefatos MLflow contra exclusão acidental
+
+  lifecycle {
+    prevent_destroy = true
+  }
 }
 
 resource "aws_s3_bucket_versioning" "mlops_storage" {
@@ -60,10 +64,14 @@ resource "aws_s3_bucket_public_access_block" "mlops_storage" {
 resource "aws_ecr_repository" "api" {
   name                 = var.ecr_repository_name
   image_tag_mutability = "MUTABLE"
-  force_delete         = true
+  force_delete         = false # Protege imagens Docker no ECR contra exclusão acidental
 
   image_scanning_configuration {
     scan_on_push = true
+  }
+
+  lifecycle {
+    prevent_destroy = true
   }
 }
 
@@ -91,10 +99,14 @@ resource "aws_ecr_lifecycle_policy" "api_finops" {
 resource "aws_ecr_repository" "frontend" {
   name                 = var.frontend_ecr_repository_name
   image_tag_mutability = "MUTABLE"
-  force_delete         = true
+  force_delete         = false # Protege imagens Docker do Frontend contra exclusão acidental
 
   image_scanning_configuration {
     scan_on_push = true
+  }
+
+  lifecycle {
+    prevent_destroy = true
   }
 }
 

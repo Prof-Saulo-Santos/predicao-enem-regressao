@@ -20,13 +20,20 @@ data/processed/safras_consolidacao/
 .dvc/cache/
 .dvc/tmp/
 
-# Terraform (nunca versionar estado local, cache de providers, planos ou tfvars reais)
+# Terraform (nunca versionar estado local, cache de providers, planos, backend.hcl ou tfvars reais)
 infra/.terraform/
+infra/**/.terraform/
 infra/*.tfstate
+infra/**/*.tfstate
 infra/*.tfstate.*
+infra/**/*.tfstate.*
 infra/terraform.tfvars
+infra/**/terraform.tfvars
+infra/backend.hcl
 infra/*.tfplan
+infra/**/*.tfplan
 infra/crash.log
+infra/**/crash.log
 
 # Segredos, chaves privadas e variáveis locais
 .env

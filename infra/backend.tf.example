@@ -1,0 +1,8 @@
+# Para migrar o Terraform State local (infra/terraform.tfstate) para o S3 remoto:
+#   1. Crie o bucket dedicado via infra/bootstrap-state/
+#   2. Copie infra/backend.tf.example para infra/backend.tf
+#   3. Copie infra/backend.hcl.example para infra/backend.hcl e confirme o bucket
+#   4. Execute: terraform -chdir=infra init -migrate-state -backend-config=backend.hcl
+terraform {
+  backend "s3" {}
+}

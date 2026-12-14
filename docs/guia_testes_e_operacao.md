@@ -165,4 +165,12 @@ docker compose rm -f enem-api prometheus grafana
    docker compose stop prometheus grafana && docker compose rm -f prometheus grafana
    terraform -chdir=infra apply -var="create_ecs=false"
    ```
-   *(Desliga **ambos** os serviços ECS — API e Streamlit — e o ALB compartilhado, zerando o custo de compute/ALB sem apagar S3, DVC, MLflow nem imagens ECR. Não utilize `terraform destroy` entre testes, pois `force_destroy = true` no S3 e `force_delete = true` nos ECRs apagarão artefatos e imagens.)*
+   *(Desliga **ambos** os serviços ECS — API e Streamlit — e o ALB compartilhado, zerando o custo de compute/ALB sem apagar S3, DVC, MLflow nem imagens ECR. Os recursos persistentes agora possuem `force_destroy = false` e `lifecycle { prevent_destroy = true }` para impedir perda acidental em `terraform destroy`; use sempre `create_ecs=false`.)*
+
+5. *(Recomendado para governança — Backend Remoto S3 do `tfstate`):*
+   Para migrar o estado local (`infra/terraform.tfstate`) para S3 versionado com lock nativo (`use_lockfile = true`), provisione o bucket dedicado em `infra/bootstrap-state/`, copie `infra/backend.tf.example` para `infra/backend.tf` e `infra/backend.hcl.example` para `infra/backend.hcl`, e execute:
+   ```bash
+   terraform -chdir=infra/bootstrap-state init
+   terraform -chdir=infra/bootstrap-state apply
+   terraform -chdir=infra init -migrate-state -backend-config=backend.hcl
+   ```

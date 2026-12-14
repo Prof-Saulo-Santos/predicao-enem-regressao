@@ -13,7 +13,7 @@ Este memorial registra cronologicamente todas as correções planejadas em [anal
 | **F03** | Fases 1 e 4 | Isolamento de `prometheus.yml` local e observabilidade multi-task | ✅ Concluída | `14/12/2026` |
 | **F12** | Fase 1 | Atualização do diagrama `final.jpg` e proteção contra cold start RAG | ✅ Concluída | `14/12/2026` |
 | **F05** | Fase 2 | Verificação pós-deploy HTTPS/SHA-256 no CI/CD (`deploy.yml`) | ✅ Concluída | `14/12/2026` |
-| **F06** | Fase 2 | Backend remoto S3 para `tfstate` e separação de stacks (`prevent_destroy`) | ⏳ Pendente | — |
+| **F06** | Fase 2 | Backend remoto S3 para `tfstate` e separação de stacks (`prevent_destroy`) | ✅ Concluída | `14/12/2026` |
 | **F09** | Fase 2 | ECR `IMMUTABLE`, retenção de 15 imagens e remoção de drift `:latest` | ⏳ Pendente | — |
 | **F11** | Fase 2 | Menor privilégio IAM (ARNs específicos) na role OIDC do GitHub Actions | ⏳ Pendente | — |
 | **F04** | Fase 3 | Hardening de borda (WAF, auth, `/metrics` privado, Service Connect, CORS/XSRF) | ⏳ Pendente | — |
@@ -621,3 +621,94 @@ Os jobs `deploy-aws` e `deploy-frontend-aws` em `.github/workflows/deploy.yml` d
 * `.venv/bin/ruff check src tests scripts/verify_ecs_express_deploy.py` — aprovado (`All checks passed!`).
 * `.venv/bin/mypy src/api tests scripts/verify_ecs_express_deploy.py` — aprovado (`Success: no issues found in 10 source files`).
 * `.venv/bin/pytest -v` — **`44 passed`** (`100%`, incluindo os `5` novos testes unitários em `tests/test_deploy_verification.py`).
+
+---
+
+#### Correção F06 — Proteção contra destruição acidental (`prevent_destroy`) e preparação de Backend Remoto S3 (`tfstate`)
+
+* **Arquivos alterados/criados:** [`infra/main.tf`](../infra/main.tf), [`infra/backend.tf.example`](../infra/backend.tf.example), [`infra/backend.hcl.example`](../infra/backend.hcl.example), [`infra/bootstrap-state/`](../infra/bootstrap-state/), [`.gitignore`](../.gitignore), [`docs/guia_testes_e_operacao.md`](guia_testes_e_operacao.md)
+
+##### O que tínhamos antes da alteração
+Em `infra/main.tf`, o bucket S3 `aws_s3_bucket.mlops_storage` possuía `force_destroy = true` e os repositórios `aws_ecr_repository.api` e `aws_ecr_repository.frontend` possuíam `force_delete = true`, sem bloco `lifecycle { prevent_destroy = true }`. Um `terraform destroy` acidental apagaria permanentemente os dados DVC, artefatos MLflow e todas as imagens Docker. Além disso, não havia bootstrap dedicado nem configuração de backend remoto S3 (`use_lockfile = true`), mantendo `infra/terraform.tfstate` apenas no disco local.
+
+##### Trecho de código do arquivo original
+
+`infra/main.tf` (linhas 25–100 antes da alteração):
+```hcl
+resource "aws_s3_bucket" "mlops_storage" {
+  bucket        = local.bucket_name
+  force_destroy = true # Permite teardown completo via terraform destroy pós-banca
+}
+...
+resource "aws_ecr_repository" "api" {
+  name                 = var.ecr_repository_name
+  image_tag_mutability = "MUTABLE"
+  force_delete         = true
+...
+}
+
+resource "aws_ecr_repository" "frontend" {
+  name                 = var.frontend_ecr_repository_name
+  image_tag_mutability = "MUTABLE"
+  force_delete         = true
+...
+}
+```
+
+##### Trecho de código alterado
+
+`infra/main.tf` (linhas 25–111 após a alteração):
+```hcl
+resource "aws_s3_bucket" "mlops_storage" {
+  bucket        = local.bucket_name
+  force_destroy = false # Protege dados DVC e artefatos MLflow contra exclusão acidental
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+...
+resource "aws_ecr_repository" "api" {
+  name                 = var.ecr_repository_name
+  image_tag_mutability = "MUTABLE"
+  force_delete         = false # Protege imagens Docker no ECR contra exclusão acidental
+  ...
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+resource "aws_ecr_repository" "frontend" {
+  name                 = var.frontend_ecr_repository_name
+  image_tag_mutability = "MUTABLE"
+  force_delete         = false # Protege imagens Docker do Frontend contra exclusão acidental
+  ...
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+```
+
+`infra/backend.tf.example` + `infra/backend.hcl.example` + `infra/bootstrap-state/`:
+```hcl
+# infra/backend.tf.example
+terraform {
+  backend "s3" {}
+}
+
+# infra/backend.hcl.example
+bucket       = "tcc-enem-equidade-tfstate-703671922740"
+key          = "predicao-enem-regressao/infra/terraform.tfstate"
+region       = "us-east-1"
+encrypt      = true
+use_lockfile = true
+```
+
+##### Como ficou após a alteração
+1. **Blindagem de recursos persistentes:** `force_destroy = false`, `force_delete = false` e `lifecycle { prevent_destroy = true }` impedem que um `terraform destroy` apague acidentalmente o bucket DVC/MLflow ou os registros ECR, preservando integralmente o liga/desliga FinOps via `terraform apply -var="create_ecs=false"`.
+2. **Migração segura para Backend Remoto S3 sem quebrar o state atual:** criado o módulo `infra/bootstrap-state/` (bucket S3 dedicado com versionamento, AES256, PublicAccessBlock e `prevent_destroy = true`) e os templates `backend.tf.example` / `backend.hcl.example` (com `use_lockfile = true` nativo do Terraform >= 1.10). A migração do state local para S3 fica pronta para execução segura via `terraform -chdir=infra init -migrate-state -backend-config=backend.hcl` sem invalidar o state local existente antes da ativação.
+
+##### Validação Executada
+* `terraform -chdir=infra fmt -check -recursive` e `terraform -chdir=infra validate` — `Success! The configuration is valid.`
+* `terraform -chdir=infra/bootstrap-state init -plugin-dir=../.terraform/providers` e `terraform -chdir=infra/bootstrap-state validate` — `Success! The configuration is valid.`
+* `.venv/bin/pytest -v` — **`44 passed`** (`100%`).
