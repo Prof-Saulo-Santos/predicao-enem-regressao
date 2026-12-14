@@ -9,7 +9,7 @@ Este memorial registra cronologicamente todas as correções planejadas em [anal
 | ID | Fase | Correção | Status | Data de Execução |
 | :---: | :--- | :--- | :---: | :---: |
 | **F01** | Fase 1 | Endpoint `/health` retorna HTTP `503` quando modelo está indisponível | ✅ Concluída | `14/12/2026` |
-| **F02** | Fase 1 | Validação criptográfica `SHA-256` em *runtime* e carregamento seguro | ⏳ Pendente | — |
+| **F02** | Fase 1 | Validação criptográfica `SHA-256` em *runtime* e carregamento seguro | ✅ Concluída | `14/12/2026` |
 | **F03** | Fases 1 e 4 | Isolamento de `prometheus.yml` local e observabilidade multi-task | ⏳ Pendente | — |
 | **F12** | Fase 1 | Atualização do diagrama `final.jpg` e proteção contra cold start RAG | ⏳ Pendente | — |
 | **F05** | Fase 2 | Verificação pós-deploy HTTPS/SHA-256 no CI/CD (`deploy.yml`) | ⏳ Pendente | — |
@@ -113,3 +113,148 @@ Com isso, o ALB do ECS Express Mode e o `HEALTHCHECK` do Docker identificam imed
 * `.venv/bin/ruff check src tests` — aprovado (`All checks passed!`).
 * `.venv/bin/mypy src/api tests` — aprovado (`Success: no issues found in 8 source files`).
 * `.venv/bin/pytest tests/test_api_contract.py -v` — `29 passed` (incluindo `test_indisponibilidade_modelo_retorna_degraded_e_503`).
+
+---
+
+#### Correção F02 — Validação criptográfica `SHA-256` em *runtime* e suporte seguro ao formato `.ubj`
+
+* **Arquivos alterados:** [`src/api/model_loader.py`](../src/api/model_loader.py), [`tests/test_model_inference.py`](../tests/test_model_inference.py)
+
+##### O que tínhamos antes da alteração
+O pipeline CI/CD validava o hash `SHA-256` de `models/enem.pkl` antes de construir a imagem Docker, mas em tempo de execução o método `ModelManager.load()` em `src/api/model_loader.py` apenas calculava `self.sha256` para exibição informativa em `/health` e `/info` e chamava `joblib.load(self.model_path)` **sem comparar** o hash calculado com `enem_model_card.json` ou com uma variável de ambiente esperada. Além disso, o carregamento acontecia antes mesmo de ler o Model Card e não suportava o formato nativo sem `pickle` (`enem_xgboost.ubj`).
+
+Em cenários de build/push manual fora do CI ou adulteração do artefato, a API carregaria e executaria `joblib.load()` (desserialização `pickle`) em um arquivo não homologado sem bloqueio.
+
+##### Trecho de código do arquivo original
+
+`src/api/model_loader.py` (linhas 43–104 antes da alteração):
+```python
+    def __init__(
+        self,
+        model_path: Optional[str] = None,
+        model_card_path: Optional[str] = None,
+    ) -> None:
+        project_root = Path(__file__).resolve().parent.parent.parent
+
+        self.model_path = Path(
+            model_path or os.getenv("MODEL_PATH") or (project_root / "models" / "enem.pkl")
+        )
+        self.model_card_path = Path(
+            model_card_path
+            or os.getenv("MODEL_CARD_PATH")
+            or (project_root / "models" / "enem_model_card.json")
+        )
+
+        self.model: Any = None
+        self.model_card: Dict[str, Any] = {}
+        self.sha256: str = ""
+...
+    def load(self) -> None:
+        """Carrega o modelo serializado, valida o SHA-256 e lê o contrato do Model Card."""
+        if not self.model_path.exists():
+            raise FileNotFoundError(
+                f"Artefato do modelo não encontrado no caminho: {self.model_path}"
+            )
+
+        sha256_hash = hashlib.sha256()
+        with open(self.model_path, "rb") as f:
+            for byte_block in iter(lambda: f.read(65536), b""):
+                sha256_hash.update(byte_block)
+        self.sha256 = sha256_hash.hexdigest()
+
+        self.model = joblib.load(self.model_path)
+
+        if self.model_card_path.exists():
+            with open(self.model_card_path, "r", encoding="utf-8") as f:
+                self.model_card = json.load(f)
+```
+
+##### Trecho de código alterado
+
+`src/api/model_loader.py` (linhas 43–160 após a alteração):
+```python
+    def __init__(
+        self,
+        model_path: Optional[str] = None,
+        model_card_path: Optional[str] = None,
+        expected_sha256: Optional[str] = None,
+    ) -> None:
+        ...
+        raw_expected = (
+            expected_sha256
+            if expected_sha256 is not None
+            else os.getenv("EXPECTED_MODEL_SHA256", "")
+        )
+        self.expected_sha256: str = raw_expected.strip().lower()
+...
+    def load(self) -> None:
+        """Valida o SHA-256 antes de desserializar e carrega o modelo e o Model Card."""
+        self.model = None
+        self.sha256 = ""
+
+        if not self.model_path.exists():
+            raise FileNotFoundError(
+                f"Artefato do modelo não encontrado no caminho: {self.model_path}"
+            )
+
+        card_data: Dict[str, Any] = {}
+        if self.model_card_path.exists():
+            with open(self.model_card_path, "r", encoding="utf-8") as f:
+                card_data = json.load(f)
+
+        actual_sha256 = self._calcular_sha256(self.model_path)
+        is_ubj = self.model_path.suffix.lower() == ".ubj"
+        card_sha_key = "sha256_enem_ubj" if is_ubj else "sha256_enem_pkl"
+        card_sha = str(card_data.get(card_sha_key, "")).strip().lower()
+
+        if not card_sha and not self.expected_sha256:
+            raise ValueError(
+                f"Nenhum hash SHA-256 de referência encontrado ({card_sha_key} no Model Card "
+                "ou EXPECTED_MODEL_SHA256); carregamento bloqueado por segurança."
+            )
+
+        if card_sha and actual_sha256 != card_sha:
+            raise ValueError(
+                f"Falha de integridade SHA-256 em {self.model_path.name}: "
+                f"calculado ({actual_sha256}) != Model Card ({card_sha})."
+            )
+
+        if self.expected_sha256 and actual_sha256 != self.expected_sha256:
+            raise ValueError(
+                f"Falha de integridade SHA-256 em {self.model_path.name}: "
+                f"calculado ({actual_sha256}) != EXPECTED_MODEL_SHA256 ({self.expected_sha256})."
+            )
+
+        if is_ubj:
+            from xgboost import XGBRegressor
+
+            booster_model = XGBRegressor()
+            booster_model.load_model(self.model_path)
+            loaded_model: Any = booster_model
+        else:
+            loaded_model = joblib.load(self.model_path)
+
+        self.model_card = card_data
+        self._aplicar_contrato_card(card_data)
+        self.sha256 = actual_sha256
+        self.model = loaded_model
+```
+
+`tests/test_model_inference.py` (novos testes adicionados nas linhas 72–147):
+```python
+def test_model_manager_bloqueia_artefato_adulterado_antes_de_joblib_load(...): ...
+def test_model_manager_falha_fechado_sem_hash_de_referencia(...): ...
+def test_model_manager_suporta_ubj_nativo_com_paridade_estrita(...): ...
+```
+
+##### Como ficou após a alteração
+O `ModelManager.load()` agora atua em modo **fail-closed** e **pré-desserialização**:
+1. Lê o `enem_model_card.json` e calcula o `SHA-256` do artefato **antes** de chamar `joblib.load()` ou `load_model()`.
+2. Bloqueia com `ValueError` caso não exista referência criptográfica válida (`sha256_enem_pkl`/`sha256_enem_ubj` ou `EXPECTED_MODEL_SHA256`) ou caso haja qualquer divergência de hash, garantindo que `joblib.load()` nunca seja executado em arquivo adulterado.
+3. Em conjunto com a correção **F01**, qualquer falha de integridade no startup da FastAPI mantém `is_loaded() == False` e faz `/health` responder `HTTP 503` para que o ALB rejeite o container imediatamente.
+4. Suporta carregamento nativo de `models/enem_xgboost.ubj` via `XGBRegressor.load_model()` sem desserialização `pickle`, com paridade numérica exata verificada em teste.
+
+##### Validação Executada
+* `.venv/bin/ruff check src tests` — aprovado (`All checks passed!`).
+* `.venv/bin/mypy src/api tests` — aprovado (`Success: no issues found in 8 source files`).
+* `.venv/bin/pytest -v -k "not test_monitoring_stack_prometheus_e_grafana_13_paineis_consistentes"` — `37 passed, 1 deselected` (incluindo os 3 novos testes de integridade e paridade `.ubj`).

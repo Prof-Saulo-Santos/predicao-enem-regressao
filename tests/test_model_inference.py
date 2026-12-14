@@ -10,6 +10,7 @@ from typing import Any, Dict, List
 import joblib
 import numpy as np
 import pandas as pd
+import pytest
 import yaml
 
 from src.api.model_loader import ModelManager
@@ -67,6 +68,82 @@ def test_artefato_enem_pkl_existe_e_sha256_confere_com_model_card() -> None:
     assert MODEL_CARD_PATH.is_file()
     model_card = json.loads(MODEL_CARD_PATH.read_text(encoding="utf-8"))
     assert _sha256_arquivo(MODEL_PATH) == model_card["sha256_enem_pkl"]
+
+
+def test_model_manager_bloqueia_artefato_adulterado_antes_de_joblib_load(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Garante que artefato adulterado falha no SHA-256 antes de executar pickle/joblib."""
+    artefato_adulterado = tmp_path / "enem_adulterado.pkl"
+    artefato_adulterado.write_bytes(b"conteudo-malicioso-ou-corrompido")
+
+    chamou_joblib = False
+
+    def _forbid_joblib_load(_path: Any) -> Any:
+        nonlocal chamou_joblib
+        chamou_joblib = True
+        raise AssertionError("joblib.load não deve ser executado antes da validação SHA-256.")
+
+    monkeypatch.setattr(joblib, "load", _forbid_joblib_load)
+
+    isolated_manager = ModelManager(
+        model_path=str(artefato_adulterado),
+        model_card_path=str(MODEL_CARD_PATH),
+    )
+    with pytest.raises(ValueError, match="Falha de integridade SHA-256"):
+        isolated_manager.load()
+
+    assert not chamou_joblib
+    assert not isolated_manager.is_loaded()
+    assert isolated_manager.sha256 == ""
+
+
+def test_model_manager_falha_fechado_sem_hash_de_referencia(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Recusa carregamento se não houver Model Card nem EXPECTED_MODEL_SHA256."""
+    monkeypatch.delenv("EXPECTED_MODEL_SHA256", raising=False)
+    monkeypatch.setattr(
+        joblib,
+        "load",
+        lambda _p: (_ for _ in ()).throw(AssertionError("Não deveria desserializar sem hash.")),
+    )
+
+    isolated_manager = ModelManager(
+        model_path=str(MODEL_PATH),
+        model_card_path=str(tmp_path / "card_inexistente.json"),
+    )
+    with pytest.raises(ValueError, match="Nenhum hash SHA-256 de referência"):
+        isolated_manager.load()
+
+    assert not isolated_manager.is_loaded()
+
+
+def test_model_manager_suporta_ubj_nativo_com_paridade_estrita() -> None:
+    """Valida carregamento seguro do formato nativo .ubj com paridade exata contra .pkl."""
+    ubj_path = PROJECT_ROOT / "models" / "enem_xgboost.ubj"
+    assert ubj_path.is_file()
+    ubj_sha = _sha256_arquivo(ubj_path)
+
+    pkl_manager = ModelManager(
+        model_path=str(MODEL_PATH),
+        model_card_path=str(MODEL_CARD_PATH),
+    )
+    pkl_manager.load()
+
+    ubj_manager = ModelManager(
+        model_path=str(ubj_path),
+        model_card_path=str(MODEL_CARD_PATH),
+        expected_sha256=ubj_sha,
+    )
+    ubj_manager.load()
+
+    candidato = _construir_candidato(TP_ENSINO_COD=1, TP_ESCOLA=2)
+    assert ubj_manager.is_loaded()
+    assert ubj_manager.sha256 == ubj_sha
+    assert ubj_manager.predict_single(candidato) == pkl_manager.predict_single(candidato)
 
 
 def test_xgboost_usa_categorical_nativo_2a_e_oito_features_c5() -> None:
