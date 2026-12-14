@@ -51,3 +51,11 @@ mlflow_rds_instance_class               = "db.t4g.micro"
 mlflow_rds_backup_retention_days        = 7
 # mlflow_rds_multi_az                   = false
 # mlflow_rds_allowed_cidr_blocks        = ["10.0.0.0/16"]
+
+# Observabilidade Cloud On-Demand (Prometheus privado via Cloud Map + Grafana HTTPS no ECS)
+# Ativada automaticamente junto com create_ecs = true quando enable_cloud_prometheus_grafana = true
+enable_cloud_prometheus_grafana = true
+# grafana_admin_user              = "admin"
+# grafana_admin_password          = "DefinaUmaSenhaForteCom12Chars+"
+# metrics_scrape_token            = "defina-um-token-interno-scrape"
+observability_log_retention_days = 14

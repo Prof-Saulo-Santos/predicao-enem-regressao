@@ -136,8 +136,8 @@ docker compose rm -f enem-api prometheus grafana
 
 ## 4. Teste Controlado na Nuvem AWS (ECS Express Mode + FinOps)
 
-1. **Enviar imagens atualizadas para o ECR (API e/ou Frontend):**
-   * **Via GitHub Actions (recomendado, sem precisar de Docker local):** todo `git push` na branch `main` alterando `src/**`, `models/**`, `Dockerfile` ou `frontend/**` constrói, executa o *smoke test* e envia automaticamente as imagens para `predicao-enem-regressao-api` e `predicao-enem-regressao-frontend` no ECR via OIDC.
+1. **Enviar imagens atualizadas para o ECR (API, Frontend, Prometheus, Sidecar ECS SD e Grafana):**
+   * **Via GitHub Actions (recomendado, sem precisar de Docker local):** todo `git push` na branch `main` alterando `src/**`, `models/**`, `monitoring/**`, `Dockerfile` ou `frontend/**` constrói, executa os *smoke tests* (incluindo `promtool check config` e Grafana) e envia automaticamente todas as imagens para o ECR via OIDC com a tag SHA do commit.
    * **Ou manualmente via Docker local (use sempre tag imutável por SHA/versão, pois o ECR é `IMMUTABLE`):**
      ```bash
      TAG=$(git rev-parse HEAD)
@@ -147,27 +147,40 @@ docker compose rm -f enem-api prometheus grafana
      docker push 703671922740.dkr.ecr.us-east-1.amazonaws.com/predicao-enem-regressao-api:"$TAG"
      docker build -t 703671922740.dkr.ecr.us-east-1.amazonaws.com/predicao-enem-regressao-frontend:"$TAG" ./frontend
      docker push 703671922740.dkr.ecr.us-east-1.amazonaws.com/predicao-enem-regressao-frontend:"$TAG"
+     docker build -t 703671922740.dkr.ecr.us-east-1.amazonaws.com/predicao-enem-regressao-prometheus:"$TAG" ./monitoring/prometheus
+     docker push 703671922740.dkr.ecr.us-east-1.amazonaws.com/predicao-enem-regressao-prometheus:"$TAG"
+     docker build -f ./monitoring/prometheus/Dockerfile.sd -t 703671922740.dkr.ecr.us-east-1.amazonaws.com/predicao-enem-regressao-prometheus-sd:"$TAG" ./monitoring/prometheus
+     docker push 703671922740.dkr.ecr.us-east-1.amazonaws.com/predicao-enem-regressao-prometheus-sd:"$TAG"
+     docker build -t 703671922740.dkr.ecr.us-east-1.amazonaws.com/predicao-enem-regressao-grafana:"$TAG" ./monitoring/grafana
+     docker push 703671922740.dkr.ecr.us-east-1.amazonaws.com/predicao-enem-regressao-grafana:"$TAG"
      ```
-2. **Ligar API + Frontend Streamlit juntos no ECS Express Mode (`create_ecs=true` com a tag SHA publicada):**
+2. **Ligar API + Frontend + Prometheus (VPC privada) + Grafana (HTTPS) juntos (`create_ecs=true`):**
+   *(Defina uma senha forte para o Grafana com `>= 10` caracteres via `-var` ou em `infra/terraform.tfvars`.)*
    ```bash
    TAG=$(git rev-parse HEAD)
-   terraform -chdir=infra apply -var="create_ecs=true" -var="image_tag=$TAG" -var="frontend_image_tag=$TAG"
+   terraform -chdir=infra apply \
+     -var="create_ecs=true" \
+     -var="image_tag=$TAG" \
+     -var="frontend_image_tag=$TAG" \
+     -var="prometheus_image_tag=$TAG" \
+     -var="prometheus_sd_image_tag=$TAG" \
+     -var="grafana_image_tag=$TAG" \
+     -var="grafana_admin_password=SUA_SENHA_FORTE_AQUI"
    terraform -chdir=infra output ecs_service_url
    terraform -chdir=infra output frontend_service_url
+   terraform -chdir=infra output grafana_service_url
    ```
-   *(Com `wait_for_steady_state = false` em [`infra/main.tf`](../infra/main.tf#L259), aguarde ~1–2 min até `curl -s <ecs_service_url>/health` retornar `200 healthy`. O Terraform injeta automaticamente `API_URL=<ecs_service_url>` no contêiner do Streamlit, permitindo abrir `frontend_service_url` diretamente no navegador sem copiar URLs manualmente — ou, se preferir, usar o Streamlit local em `frontend/`.)*
-3. *(Opcional)* **Conectar Prometheus e Grafana locais à AWS (sem editar `prometheus.yml`):** copie [`monitoring/prometheus/prometheus.aws.yml`](../monitoring/prometheus/prometheus.aws.yml) para `monitoring/prometheus/prometheus.aws.local.yml` (ignorado pelo Git), substitua `SEU-SERVICO.ecs.us-east-1.on.aws` pelo domínio de `ecs_service_url` (**sem `https://`**) e rode:
+   *(Com `wait_for_steady_state = false`, aguarde ~2 min até os endpoints HTTPS responderem. O Prometheus descobre dinamicamente todas as tasks ativas da API via `ecs_file_sd.py` dentro da VPC usando Cloud Map privado `prometheus.tcc-enem-equidade-mlops.local:9090`, mantendo a porta `9090` fechada à internet pública, enquanto o Grafana entrega os 13 painéis via `grafana_service_url`.)*
+3. *(Opcional)* **Alternativa híbrida local (quando `enable_cloud_prometheus_grafana=false`):** copie [`monitoring/prometheus/prometheus.aws.yml`](../monitoring/prometheus/prometheus.aws.yml) para `monitoring/prometheus/prometheus.aws.local.yml` (ignorado pelo Git), substitua `SEU-SERVICO.ecs.us-east-1.on.aws` pelo domínio de `ecs_service_url` (**sem `https://`**) e rode:
    ```bash
    PROMETHEUS_CONFIG_FILE=./monitoring/prometheus/prometheus.aws.local.yml \
      docker compose --profile monitoring up -d --no-deps --force-recreate prometheus grafana
    ```
-4. **Desligamento FinOps obrigatório pós-teste (`create_ecs=false`):**
-   *(Derrube `prometheus`/`grafana` locais antes ou depois de desligar o ECS.)*
+4. **Desligamento sob demanda pós-teste (`create_ecs=false`):**
    ```bash
-   docker compose stop prometheus grafana && docker compose rm -f prometheus grafana
    terraform -chdir=infra apply -var="create_ecs=false"
    ```
-   *(Desliga **ambos** os serviços ECS — API e Streamlit — e o ALB compartilhado, zerando o custo de compute/ALB sem apagar S3, DVC, MLflow nem imagens ECR. Os recursos persistentes agora possuem `force_destroy = false` e `lifecycle { prevent_destroy = true }` para impedir perda acidental em `terraform destroy`; use sempre `create_ecs=false`.)*
+   *(Desliga **todos** os recursos de compute e rede temporária — API, Streamlit, Prometheus, sidecar SD, Grafana, Cloud Map, Security Groups e ALBs — mantendo S3, dados DVC, backups MLflow e os 5 repositórios ECR protegidos com `force_destroy = false` e `lifecycle { prevent_destroy = true }`.)*
 
 5. *(Recomendado para governança — Backend Remoto S3 do `tfstate`):*
    Para migrar o estado local (`infra/terraform.tfstate`) para S3 versionado com lock nativo (`use_lockfile = true`), provisione o bucket dedicado em `infra/bootstrap-state/`, copie `infra/backend.tf.example` para `infra/backend.tf` e `infra/backend.hcl.example` para `infra/backend.hcl`, e execute:

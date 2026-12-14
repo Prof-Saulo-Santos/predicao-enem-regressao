@@ -163,10 +163,15 @@ async def security_edge_middleware(
     path = request.url.path
 
     if path == "/metrics" and _is_truthy("DISABLE_PUBLIC_METRICS", "false"):
-        return JSONResponse(
-            status_code=status.HTTP_403_FORBIDDEN,
-            content={"detail": "Endpoint /metrics desabilitado na borda pública."},
-        )
+        scrape_token = os.getenv("METRICS_SCRAPE_TOKEN", "").strip()
+        provided_scrape = _extract_provided_token(request)
+        if not scrape_token or not provided_scrape or not secrets.compare_digest(
+            provided_scrape, scrape_token
+        ):
+            return JSONResponse(
+                status_code=status.HTTP_403_FORBIDDEN,
+                content={"detail": "Endpoint /metrics desabilitado na borda pública."},
+            )
 
     if path in _DOCS_PATHS and not _is_truthy("EXPOSE_PUBLIC_DOCS", "true"):
         return JSONResponse(

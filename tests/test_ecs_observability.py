@@ -1,0 +1,142 @@
+"""Testes da stack de observabilidade Prometheus (ECS SD) e Grafana on-demand na AWS."""
+
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+from typing import Any, Dict, List
+
+import yaml
+
+from monitoring.prometheus import ecs_file_sd as sd
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+
+
+def test_write_prometheus_runtime_files_gera_config_valida_com_token_e_amp(
+    tmp_path: Path,
+) -> None:
+    """Valida geração atômica de prometheus.yml, sidecar de token e AMP sigv4."""
+    paths = sd.write_prometheus_runtime_files(
+        sd_dir=tmp_path,
+        aws_region="us-east-1",
+        scrape_interval="15s",
+        metrics_scrape_token="token-segredo-scrape",
+        amp_remote_write_url="https://aps-workspaces.us-east-1.amazonaws.com/workspaces/ws-123/api/v1/remote_write",
+    )
+
+    assert paths["config"].is_file()
+    assert paths["targets"].is_file()
+    assert paths["token"].is_file()
+    assert paths["token"].read_text(encoding="utf-8") == "token-segredo-scrape"
+    assert json.loads(paths["targets"].read_text(encoding="utf-8")) == []
+
+    cfg = yaml.safe_load(paths["config"].read_text(encoding="utf-8"))
+    job = cfg["scrape_configs"][0]
+    assert job["metrics_path"] == "/metrics"
+    assert job["file_sd_configs"][0]["files"] == [str(paths["targets"])]
+    assert job["authorization"]["type"] == "Bearer"
+    assert job["authorization"]["credentials_file"] == str(paths["token"])
+    assert cfg["remote_write"][0]["sigv4"]["region"] == "us-east-1"
+
+
+def test_discover_ecs_service_targets_filtra_apenas_api_running_multi_task(
+    tmp_path: Path,
+) -> None:
+    """Descobre múltiplas tasks RUNNING da API ignorando Frontend/Grafana e grava targets.json."""
+
+    class _FakeECSClient:
+        def list_tasks(self, **_kwargs: Any) -> Dict[str, Any]:
+            return {
+                "taskArns": [
+                    "arn:aws:ecs:us-east-1:123:task/cluster/api-task-1",
+                    "arn:aws:ecs:us-east-1:123:task/cluster/api-task-2",
+                    "arn:aws:ecs:us-east-1:123:task/cluster/frontend-task-1",
+                    "arn:aws:ecs:us-east-1:123:task/cluster/api-task-stopped",
+                ]
+            }
+
+        def describe_tasks(self, **_kwargs: Any) -> Dict[str, Any]:
+            return {
+                "tasks": [
+                    {
+                        "taskArn": "arn:aws:ecs:us-east-1:123:task/cluster/api-task-2",
+                        "lastStatus": "RUNNING",
+                        "group": "service:tcc-enem-equidade-mlops-api",
+                        "availabilityZone": "us-east-1b",
+                        "attachments": [
+                            {
+                                "type": "ElasticNetworkInterface",
+                                "details": [{"name": "privateIPv4Address", "value": "172.31.20.12"}],
+                            }
+                        ],
+                    },
+                    {
+                        "taskArn": "arn:aws:ecs:us-east-1:123:task/cluster/api-task-1",
+                        "lastStatus": "RUNNING",
+                        "group": "service:tcc-enem-equidade-mlops-api",
+                        "availabilityZone": "us-east-1a",
+                        "attachments": [
+                            {
+                                "type": "ElasticNetworkInterface",
+                                "details": [{"name": "privateIPv4Address", "value": "172.31.10.11"}],
+                            }
+                        ],
+                    },
+                    {
+                        "taskArn": "arn:aws:ecs:us-east-1:123:task/cluster/frontend-task-1",
+                        "lastStatus": "RUNNING",
+                        "group": "service:tcc-enem-equidade-mlops-frontend",
+                        "availabilityZone": "us-east-1a",
+                        "attachments": [
+                            {
+                                "type": "ElasticNetworkInterface",
+                                "details": [{"name": "privateIPv4Address", "value": "172.31.10.99"}],
+                            }
+                        ],
+                    },
+                    {
+                        "taskArn": "arn:aws:ecs:us-east-1:123:task/cluster/api-task-stopped",
+                        "lastStatus": "STOPPED",
+                        "group": "service:tcc-enem-equidade-mlops-api",
+                        "availabilityZone": "us-east-1a",
+                        "attachments": [
+                            {
+                                "type": "ElasticNetworkInterface",
+                                "details": [{"name": "privateIPv4Address", "value": "172.31.10.77"}],
+                            }
+                        ],
+                    },
+                ]
+            }
+
+    count = sd.sync_targets_once(
+        ecs_client=_FakeECSClient(),
+        sd_dir=tmp_path,
+        cluster_name="tcc-enem-equidade-mlops-cluster",
+        service_name="tcc-enem-equidade-mlops-api",
+        container_port=8000,
+    )
+    assert count == 2
+
+    targets: List[Dict[str, Any]] = json.loads((tmp_path / "targets.json").read_text("utf-8"))
+    assert [t["targets"][0] for t in targets] == ["172.31.10.11:8000", "172.31.20.12:8000"]
+    assert {t["labels"]["availability_zone"] for t in targets} == {"us-east-1a", "us-east-1b"}
+
+
+def test_grafana_aws_datasource_e_terraform_observabilidade_on_demand() -> None:
+    """Confirma datasource AWS parametrizado e isolamento de rede/segurança no Terraform."""
+    ds_aws = yaml.safe_load(
+        (REPO_ROOT / "monitoring" / "grafana" / "provisioning" / "datasources" / "datasource.aws.yml")
+        .read_text(encoding="utf-8")
+    )
+    assert ds_aws["datasources"][0]["uid"] == "prometheus"
+    assert ds_aws["datasources"][0]["url"] == "$PROMETHEUS_URL"
+
+    obs_tf = (REPO_ROOT / "infra" / "observability_stack.tf").read_text(encoding="utf-8")
+    assert re.search(r"count\s*=\s*local\.ecs_monitoring_active\s*\?\s*1\s*:\s*0", obs_tf)
+    assert 'GF_AUTH_ANONYMOUS_ENABLED' in obs_tf
+    assert 'from_port       = 9090' in obs_tf
+    assert 'prevent_destroy = true' in obs_tf
+    assert 'ecs_workload[0].id' in obs_tf

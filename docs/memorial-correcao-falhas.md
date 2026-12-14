@@ -1400,3 +1400,11 @@ resource "aws_db_instance" "mlflow" {
 
 ## Status Final do Plano: 12 / 12 Correções Concluídas ✅
 Todas as fases previstas em [analise_falhas_aws_e_plano_correcao.pdf](analise_falhas_aws_e_plano_correcao.pdf) (`F01` a `F12`) encontram-se implementadas, validadas e commitadas individualmente no repositório.
+
+---
+
+### Adendo Pós-Plano — Observabilidade Cloud On-Demand (Prometheus ECS SD + Grafana HTTPS)
+
+* **Decisão Arquitetural:** mantidos **MLflow + PostgreSQL** exclusivamente no plano offline/treino local com artefatos e backups `pg_dump` no S3 (pois não participam da inferência sobre `models/enem.pkl`), enquanto **Prometheus + Grafana** foram promovidos à nuvem AWS como serviços ligáveis/desligáveis junto com `create_ecs = true/false` via `enable_cloud_prometheus_grafana = true`.
+* **Arquivos principais:** [`monitoring/prometheus/ecs_file_sd.py`](../monitoring/prometheus/ecs_file_sd.py), [`monitoring/prometheus/Dockerfile`](../monitoring/prometheus/Dockerfile), [`monitoring/prometheus/Dockerfile.sd`](../monitoring/prometheus/Dockerfile.sd), [`monitoring/grafana/Dockerfile`](../monitoring/grafana/Dockerfile), [`monitoring/grafana/provisioning/datasources/datasource.aws.yml`](../monitoring/grafana/provisioning/datasources/datasource.aws.yml), [`infra/observability_stack.tf`](../infra/observability_stack.tf), [`infra/main.tf`](../infra/main.tf), [`src/api/main.py`](../src/api/main.py), [`scripts/verify_ecs_express_deploy.py`](../scripts/verify_ecs_express_deploy.py), [`.github/workflows/deploy.yml`](../.github/workflows/deploy.yml), [`tests/test_ecs_observability.py`](../tests/test_ecs_observability.py).
+* **Isolamento e Multi-Task:** Prometheus roda em VPC privada sem exposição pública (`9090` restrita ao SG dos workloads ECS via Cloud Map `prometheus.<project_name>.local:9090`), descobrindo todas as tasks `RUNNING` da API por `file_sd_configs` (sem distorção *round-robin* do ALB) e suportando `METRICS_SCRAPE_TOKEN` quando `disable_public_metrics = true` além de `remote_write` SigV4 opcional para AMP. Grafana sobe em ECS Express Mode HTTPS (`grafana_service_url`) com os `13` painéis pré-provisionados e senha obrigatória (`>= 10` caracteres, != `admin`).

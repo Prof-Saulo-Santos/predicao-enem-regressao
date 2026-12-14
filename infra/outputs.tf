@@ -108,3 +108,43 @@ output "mlflow_rds_master_secret_arn" {
   description = "ARN do segredo no AWS Secrets Manager gerenciado pelo RDS do MLflow (quando enable_mlflow_cloud_rds = true)"
   value       = try(aws_db_instance.mlflow[0].master_user_secret[0].secret_arn, null)
 }
+
+output "prometheus_ecr_repository_url" {
+  description = "URL do repositório ECR para a imagem Prometheus"
+  value       = aws_ecr_repository.prometheus.repository_url
+}
+
+output "prometheus_sd_ecr_repository_url" {
+  description = "URL do repositório ECR para o sidecar ECS Service Discovery do Prometheus"
+  value       = aws_ecr_repository.prometheus_sd.repository_url
+}
+
+output "grafana_ecr_repository_url" {
+  description = "URL do repositório ECR para a imagem Grafana OSS com os 13 painéis"
+  value       = aws_ecr_repository.grafana.repository_url
+}
+
+output "prometheus_internal_url" {
+  description = "Endpoint DNS privado Cloud Map do Prometheus dentro da VPC (quando create_ecs e enable_cloud_prometheus_grafana = true)"
+  value       = local.ecs_monitoring_active ? "http://prometheus.${var.project_name}.local:9090" : null
+}
+
+output "prometheus_ecs_service_name" {
+  description = "Nome do serviço ECS Fargate privado do Prometheus (quando ativo)"
+  value       = try(aws_ecs_service.prometheus[0].name, null)
+}
+
+output "grafana_service_arn" {
+  description = "ARN do serviço AWS ECS Express Mode do Grafana (quando ativo)"
+  value       = try(aws_ecs_express_gateway_service.grafana[0].service_arn, null)
+}
+
+output "grafana_service_url" {
+  description = "Endpoint HTTPS público do Grafana no AWS ECS Express Mode (quando ativo)"
+  value = try(
+    startswith(aws_ecs_express_gateway_service.grafana[0].ingress_paths[0].endpoint, "https://")
+    ? aws_ecs_express_gateway_service.grafana[0].ingress_paths[0].endpoint
+    : "https://${aws_ecs_express_gateway_service.grafana[0].ingress_paths[0].endpoint}",
+    null
+  )
+}

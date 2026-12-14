@@ -146,7 +146,7 @@ def verify_http_endpoint(
     mode: str,
     expected_sha256: str = "",
 ) -> tuple[bool, str]:
-    """Executa smoke test HTTP(S) pós-deploy para API ou Frontend Streamlit."""
+    """Executa smoke test HTTP(S) pós-deploy para API, Frontend Streamlit ou Grafana."""
     base = base_url.rstrip("/")
     try:
         if mode == "api":
@@ -170,6 +170,15 @@ def verify_http_endpoint(
                 return False, f"Cenário inesperado em /info: {info.get('cenario_aprovado')}"
             return True, f"API HTTPS validada ({base}/health -> 200 healthy, SHA-256 conferido)."
 
+        if mode == "grafana":
+            with urllib.request.urlopen(f"{base}/api/health", timeout=10) as resp_gf:
+                if resp_gf.status != 200:
+                    return False, f"/api/health retornou HTTP {resp_gf.status}"
+                payload = json.loads(resp_gf.read().decode("utf-8"))
+            if payload.get("database") != "ok":
+                return False, f"Grafana /api/health inesperado: {payload}"
+            return True, f"Grafana HTTPS validado ({base}/api/health -> 200 ok)."
+
         with urllib.request.urlopen(f"{base}/_stcore/health", timeout=10) as resp_fe:
             body = resp_fe.read().decode("utf-8").strip()
             if resp_fe.status != 200 or body != "ok":
@@ -177,6 +186,124 @@ def verify_http_endpoint(
         return True, f"Frontend HTTPS validado ({base}/_stcore/health -> 200 ok)."
     except (urllib.error.URLError, urllib.error.HTTPError, TimeoutError, ValueError) as exc:
         return False, f"Falha na checagem HTTP(S) em {base}: {exc}"
+
+
+_EXPRESS_PORTS: Dict[str, int] = {
+    "api": 8000,
+    "frontend": 8501,
+    "grafana": 3000,
+}
+
+_TASK_DEF_IMMUTABLE_KEYS = {
+    "taskDefinitionArn",
+    "revision",
+    "status",
+    "requiresAttributes",
+    "compatibilities",
+    "registeredAt",
+    "registeredBy",
+    "deregisteredAt",
+}
+
+
+def deploy_prometheus_standard_service(
+    service_arn: str,
+    prometheus_image_uri: str,
+    sd_image_uri: str,
+    timeout_seconds: int = 240,
+    poll_interval: int = 10,
+    summary_file: str = "",
+) -> int:
+    """Atualiza Task Definition e serviço ECS Fargate padrão do Prometheus + SD."""
+    if ":service/" not in service_arn:
+        raise ValueError(f"ARN de serviço ECS inválido: {service_arn}")
+    cluster_and_service = service_arn.split(":service/", 1)[1].split("/")
+    if len(cluster_and_service) != 2:
+        raise ValueError(f"Não foi possível extrair cluster/service de: {service_arn}")
+    cluster_name, service_name = cluster_and_service
+
+    described = _run_aws_json(
+        ["ecs", "describe-services", "--cluster", cluster_name, "--services", service_name]
+    )
+    services = described.get("services") or []
+    active_svc = next(
+        (s for s in services if isinstance(s, dict) and s.get("status") == "ACTIVE"),
+        None,
+    )
+    if active_svc is None:
+        msg = (
+            f"Serviço ECS Prometheus desligado (create_ecs=false); apenas ECR atualizado "
+            f"({prometheus_image_uri})."
+        )
+        print(msg)
+        _append_summary(summary_file, msg)
+        return 0
+
+    current_td_arn = str(active_svc.get("taskDefinition", ""))
+    td_resp = _run_aws_json(
+        ["ecs", "describe-task-definition", "--task-definition", current_td_arn]
+    )
+    td = dict(td_resp.get("taskDefinition") or {})
+    for ro_key in _TASK_DEF_IMMUTABLE_KEYS:
+        td.pop(ro_key, None)
+
+    containers = td.get("containerDefinitions") or []
+    for container in containers:
+        cname = str(container.get("name", ""))
+        if cname == "prometheus":
+            container["image"] = prometheus_image_uri
+        elif cname in {"prometheus-sd-init", "prometheus-sd"} and sd_image_uri:
+            container["image"] = sd_image_uri
+
+    reg = _run_aws_json(
+        ["ecs", "register-task-definition", "--cli-input-json", json.dumps(td)]
+    )
+    new_td_arn = str((reg.get("taskDefinition") or {}).get("taskDefinitionArn", ""))
+    if not new_td_arn:
+        raise RuntimeError("Falha ao registrar nova Task Definition para Prometheus.")
+
+    _run_aws_json(
+        [
+            "ecs",
+            "update-service",
+            "--cluster",
+            cluster_name,
+            "--service",
+            service_name,
+            "--task-definition",
+            new_td_arn,
+        ]
+    )
+    print(f"Atualização disparada no ECS ({service_name}) para {new_td_arn}.")
+
+    deadline = time.monotonic() + timeout_seconds
+    while time.monotonic() <= deadline:
+        polled = _run_aws_json(
+            ["ecs", "describe-services", "--cluster", cluster_name, "--services", service_name]
+        )
+        svc = (polled.get("services") or [{}])[0]
+        deployments = svc.get("deployments") or []
+        primary: Dict[str, Any] = next(
+            (d for d in deployments if isinstance(d, dict) and d.get("status") == "PRIMARY"),
+            {},
+        )
+        if (
+            primary.get("taskDefinition") == new_td_arn
+            and primary.get("rolloutState") == "COMPLETED"
+        ):
+            msg = f"Serviço Prometheus ECS estabilizado com {prometheus_image_uri}."
+            print(msg)
+            _append_summary(summary_file, msg)
+            return 0
+        if primary.get("rolloutState") == "FAILED":
+            raise RuntimeError(
+                f"Rollout falhou no ECS ({service_name}): {primary.get('rolloutStateReason', '')}"
+            )
+        if time.monotonic() + poll_interval > deadline:
+            break
+        time.sleep(poll_interval)
+
+    raise TimeoutError(f"Timeout ({timeout_seconds}s) aguardando estabilização de {service_name}.")
 
 
 def _append_summary(summary_file: str, message: str) -> None:
@@ -209,7 +336,7 @@ def deploy_and_verify(
         _append_summary(summary_file, msg)
         return 0
 
-    container_port = 8000 if mode == "api" else 8501
+    container_port = _EXPRESS_PORTS[mode]
     default_env = (
         [
             {"name": "MODEL_PATH", "value": "/app/models/enem.pkl"},
@@ -294,12 +421,23 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     )
     parser.add_argument("--service-arn", required=True)
     parser.add_argument("--image-uri", required=True)
-    parser.add_argument("--mode", choices=("api", "frontend"), required=True)
+    parser.add_argument("--sd-image-uri", default="")
+    parser.add_argument("--mode", choices=("api", "frontend", "grafana", "prometheus"), required=True)
     parser.add_argument("--expected-sha256", default="")
     parser.add_argument("--timeout-seconds", type=int, default=240)
     parser.add_argument("--poll-interval", type=int, default=10)
     parser.add_argument("--summary-file", default="")
     args = parser.parse_args(argv)
+
+    if args.mode == "prometheus":
+        return deploy_prometheus_standard_service(
+            service_arn=args.service_arn,
+            prometheus_image_uri=args.image_uri,
+            sd_image_uri=args.sd_image_uri,
+            timeout_seconds=args.timeout_seconds,
+            poll_interval=args.poll_interval,
+            summary_file=args.summary_file,
+        )
 
     return deploy_and_verify(
         service_arn=args.service_arn,

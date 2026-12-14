@@ -212,3 +212,122 @@ def test_deploy_and_verify_falha_quando_sha256_https_diverge(
             timeout_seconds=1,
             poll_interval=2,
         )
+
+
+def test_deploy_and_verify_grafana_express_mode_valida_api_health(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Valida deploy do Grafana no ECS Express Mode verificando /api/health (porta 3000)."""
+    nova_img = "ecr/grafana:new-sha"
+
+    def _fake_aws(args: Any) -> Dict[str, Any]:
+        cmd = args[1]
+        if cmd == "describe-express-gateway-service":
+            return _fake_service_payload(
+                image=nova_img,
+                endpoint="gf-123.ecs.us-east-1.on.aws",
+            )
+        if cmd == "update-express-gateway-service":
+            return {"service": {}}
+        if cmd == "list-service-deployments":
+            return {"serviceDeployments": [{"status": "SUCCESSFUL", "createdAt": "2026"}]}
+        raise AssertionError(f"Comando inesperado: {args}")
+
+    def _fake_urlopen(url: str, timeout: int = 10) -> MagicMock:
+        assert url == "https://gf-123.ecs.us-east-1.on.aws/api/health"
+        resp = MagicMock()
+        resp.status = 200
+        resp.read.return_value = json.dumps({"database": "ok"}).encode("utf-8")
+        resp.__enter__.return_value = resp
+        return resp
+
+    monkeypatch.setattr(verifier, "_run_aws_json", _fake_aws)
+    monkeypatch.setattr(verifier.urllib.request, "urlopen", _fake_urlopen)
+    monkeypatch.setattr(verifier.time, "sleep", lambda _s: None)
+
+    rc = verifier.deploy_and_verify(
+        service_arn="arn:aws:ecs:us-east-1:123:service/c/grafana",
+        image_uri=nova_img,
+        mode="grafana",
+        timeout_seconds=5,
+        poll_interval=1,
+    )
+    assert rc == 0
+
+
+def test_deploy_prometheus_standard_service_atualiza_containers_e_ignora_inativo(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Atualiza ambas as imagens (prometheus + sidecars sd) e respeita trava FinOps."""
+    monkeypatch.setattr(
+        verifier,
+        "_run_aws_json",
+        lambda _args: {"services": []},
+    )
+    assert (
+        verifier.deploy_prometheus_standard_service(
+            service_arn="arn:aws:ecs:us-east-1:123:service/c/tcc-prometheus",
+            prometheus_image_uri="ecr/prom:sha1",
+            sd_image_uri="ecr/prom-sd:sha1",
+        )
+        == 0
+    )
+
+    registered_tds: List[Dict[str, Any]] = []
+
+    def _fake_aws_active(args: Any) -> Dict[str, Any]:
+        cmd = args[1]
+        if cmd == "describe-services":
+            return {
+                "services": [
+                    {
+                        "status": "ACTIVE",
+                        "taskDefinition": "arn:td:1",
+                        "deployments": [
+                            {
+                                "status": "PRIMARY",
+                                "taskDefinition": "arn:td:2",
+                                "rolloutState": "COMPLETED",
+                            }
+                        ],
+                    }
+                ]
+            }
+        if cmd == "describe-task-definition":
+            return {
+                "taskDefinition": {
+                    "family": "prom",
+                    "taskDefinitionArn": "arn:td:1",
+                    "revision": 1,
+                    "status": "ACTIVE",
+                    "containerDefinitions": [
+                        {"name": "prometheus-sd-init", "image": "ecr/prom-sd:old"},
+                        {"name": "prometheus-sd", "image": "ecr/prom-sd:old"},
+                        {"name": "prometheus", "image": "ecr/prom:old"},
+                    ],
+                }
+            }
+        if cmd == "register-task-definition":
+            payload = json.loads(args[3])
+            registered_tds.append(payload)
+            return {"taskDefinition": {"taskDefinitionArn": "arn:td:2"}}
+        if cmd == "update-service":
+            return {"service": {}}
+        raise AssertionError(f"Comando inesperado: {args}")
+
+    monkeypatch.setattr(verifier, "_run_aws_json", _fake_aws_active)
+    monkeypatch.setattr(verifier.time, "sleep", lambda _s: None)
+    rc = verifier.deploy_prometheus_standard_service(
+        service_arn="arn:aws:ecs:us-east-1:123:service/c/tcc-prometheus",
+        prometheus_image_uri="ecr/prom:new",
+        sd_image_uri="ecr/prom-sd:new",
+        timeout_seconds=5,
+        poll_interval=1,
+    )
+    assert rc == 0
+    imgs = {c["name"]: c["image"] for c in registered_tds[0]["containerDefinitions"]}
+    assert imgs == {
+        "prometheus-sd-init": "ecr/prom-sd:new",
+        "prometheus-sd": "ecr/prom-sd:new",
+        "prometheus": "ecr/prom:new",
+    }

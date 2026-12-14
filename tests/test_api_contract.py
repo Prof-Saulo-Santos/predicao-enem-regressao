@@ -391,9 +391,19 @@ def test_hardening_borda_auth_metrics_docs_e_rate_limit(
     """Valida controles opcionais de borda: 401 auth, 403 /metrics, 404 /docs e 429 rate limit."""
     reset_rate_limit_state()
     try:
-        # 1. Bloqueio de /metrics e /docs quando configurados
+        # 1. Bloqueio de /metrics e /docs quando configurados (preservando scrape interno com token)
         monkeypatch.setenv("DISABLE_PUBLIC_METRICS", "true")
         assert client.get("/metrics").status_code == 403
+        monkeypatch.setenv("METRICS_SCRAPE_TOKEN", "prom-scrape-interno")
+        assert client.get("/metrics").status_code == 403
+        assert (
+            client.get(
+                "/metrics",
+                headers={"Authorization": "Bearer prom-scrape-interno"},
+            ).status_code
+            == 200
+        )
+        monkeypatch.delenv("METRICS_SCRAPE_TOKEN", raising=False)
         monkeypatch.delenv("DISABLE_PUBLIC_METRICS", raising=False)
 
         monkeypatch.setenv("EXPOSE_PUBLIC_DOCS", "false")

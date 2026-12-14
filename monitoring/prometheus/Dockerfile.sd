@@ -1,0 +1,28 @@
+# ==============================================================================
+# Sidecar leve de Service Discovery ECS (file_sd_configs -> /sd/targets.json)
+# Executa com UID 65534 (nobody) alinhado à imagem oficial prom/prometheus.
+# ==============================================================================
+FROM python:3.13-slim
+
+COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
+
+ENV UV_COMPILE_BYTECODE=1 \
+    UV_LINK_MODE=copy \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+
+WORKDIR /app
+
+RUN uv venv /opt/venv && \
+    uv pip install --python /opt/venv/bin/python --no-cache \
+      boto3==1.43.117 \
+      pyyaml
+
+COPY ecs_file_sd.py /app/ecs_file_sd.py
+RUN chown -R 65534:65534 /app
+
+ENV PATH="/opt/venv/bin:$PATH"
+
+USER 65534:65534
+
+ENTRYPOINT ["python", "/app/ecs_file_sd.py"]

@@ -6,17 +6,46 @@ data "aws_iam_openid_connect_provider" "github_existing" {
 }
 
 locals {
-  account_id                  = data.aws_caller_identity.current.account_id
-  bucket_name                 = "${var.project_name}-${local.account_id}"
-  ecs_cluster_arn             = "arn:aws:ecs:${var.aws_region}:${local.account_id}:cluster/${var.project_name}-cluster"
-  ecs_api_service_arn         = "arn:aws:ecs:${var.aws_region}:${local.account_id}:service/${var.project_name}-cluster/${var.project_name}-api"
-  ecs_frontend_service_arn    = "arn:aws:ecs:${var.aws_region}:${local.account_id}:service/${var.project_name}-cluster/${var.project_name}-frontend"
-  ecs_api_deployment_arn      = "arn:aws:ecs:${var.aws_region}:${local.account_id}:service-deployment/${var.project_name}-cluster/${var.project_name}-api/*"
-  ecs_frontend_deployment_arn = "arn:aws:ecs:${var.aws_region}:${local.account_id}:service-deployment/${var.project_name}-cluster/${var.project_name}-frontend/*"
-  api_min_tasks               = var.high_availability_multi_az ? max(2, var.api_min_task_count) : var.api_min_task_count
-  api_max_tasks               = var.high_availability_multi_az ? max(4, var.api_max_task_count, local.api_min_tasks) : max(var.api_min_task_count, var.api_max_task_count)
-  frontend_min_tasks          = var.high_availability_multi_az ? max(2, var.frontend_min_task_count) : var.frontend_min_task_count
-  frontend_max_tasks          = var.high_availability_multi_az ? max(2, var.frontend_max_task_count, local.frontend_min_tasks) : max(var.frontend_min_task_count, var.frontend_max_task_count)
+  account_id                    = data.aws_caller_identity.current.account_id
+  bucket_name                   = "${var.project_name}-${local.account_id}"
+  ecs_cluster_arn               = "arn:aws:ecs:${var.aws_region}:${local.account_id}:cluster/${var.project_name}-cluster"
+  ecs_api_service_arn           = "arn:aws:ecs:${var.aws_region}:${local.account_id}:service/${var.project_name}-cluster/${var.project_name}-api"
+  ecs_frontend_service_arn      = "arn:aws:ecs:${var.aws_region}:${local.account_id}:service/${var.project_name}-cluster/${var.project_name}-frontend"
+  ecs_grafana_service_arn       = "arn:aws:ecs:${var.aws_region}:${local.account_id}:service/${var.project_name}-cluster/${var.project_name}-grafana"
+  ecs_prometheus_service_arn    = "arn:aws:ecs:${var.aws_region}:${local.account_id}:service/${var.project_name}-cluster/${var.project_name}-prometheus"
+  ecs_prometheus_task_role_arn  = "arn:aws:iam::${local.account_id}:role/${var.project_name}-prometheus-task"
+  ecs_api_deployment_arn        = "arn:aws:ecs:${var.aws_region}:${local.account_id}:service-deployment/${var.project_name}-cluster/${var.project_name}-api/*"
+  ecs_frontend_deployment_arn   = "arn:aws:ecs:${var.aws_region}:${local.account_id}:service-deployment/${var.project_name}-cluster/${var.project_name}-frontend/*"
+  ecs_grafana_deployment_arn    = "arn:aws:ecs:${var.aws_region}:${local.account_id}:service-deployment/${var.project_name}-cluster/${var.project_name}-grafana/*"
+  ecs_monitoring_active         = var.create_ecs && var.enable_cloud_prometheus_grafana
+  ecs_effective_subnets         = length(var.ecs_subnet_ids) > 0 ? var.ecs_subnet_ids : (local.ecs_monitoring_active ? try(data.aws_subnets.ecs_default[0].ids, []) : [])
+  ecs_effective_security_groups = length(var.ecs_security_group_ids) > 0 ? var.ecs_security_group_ids : (local.ecs_monitoring_active ? [aws_security_group.ecs_workload[0].id] : [])
+  ecs_network_config = length(local.ecs_effective_subnets) > 0 ? [
+    {
+      subnets         = toset(local.ecs_effective_subnets)
+      security_groups = toset(local.ecs_effective_security_groups)
+    }
+  ] : null
+  ecr_finops_lifecycle_policy = jsonencode({
+    rules = [
+      {
+        rulePriority = 1
+        description  = "Manter as 15 imagens imutaveis mais recentes para rollback e controle FinOps"
+        selection = {
+          tagStatus   = "any"
+          countType   = "imageCountMoreThan"
+          countNumber = 15
+        }
+        action = {
+          type = "expire"
+        }
+      }
+    ]
+  })
+  api_min_tasks      = var.high_availability_multi_az ? max(2, var.api_min_task_count) : var.api_min_task_count
+  api_max_tasks      = var.high_availability_multi_az ? max(4, var.api_max_task_count, local.api_min_tasks) : max(var.api_min_task_count, var.api_max_task_count)
+  frontend_min_tasks = var.high_availability_multi_az ? max(2, var.frontend_min_task_count) : var.frontend_min_task_count
+  frontend_max_tasks = var.high_availability_multi_az ? max(2, var.frontend_max_task_count, local.frontend_min_tasks) : max(var.frontend_min_task_count, var.frontend_max_task_count)
   github_oidc_arn = (
     var.create_github_oidc_provider
     ? aws_iam_openid_connect_provider.github[0].arn
@@ -86,23 +115,7 @@ resource "aws_ecr_repository" "api" {
 
 resource "aws_ecr_lifecycle_policy" "api_finops" {
   repository = aws_ecr_repository.api.name
-
-  policy = jsonencode({
-    rules = [
-      {
-        rulePriority = 1
-        description  = "Manter as 15 imagens imutaveis mais recentes para rollback e controle FinOps"
-        selection = {
-          tagStatus   = "any"
-          countType   = "imageCountMoreThan"
-          countNumber = 15
-        }
-        action = {
-          type = "expire"
-        }
-      }
-    ]
-  })
+  policy     = local.ecr_finops_lifecycle_policy
 }
 
 resource "aws_ecr_repository" "frontend" {
@@ -121,23 +134,7 @@ resource "aws_ecr_repository" "frontend" {
 
 resource "aws_ecr_lifecycle_policy" "frontend_finops" {
   repository = aws_ecr_repository.frontend.name
-
-  policy = jsonencode({
-    rules = [
-      {
-        rulePriority = 1
-        description  = "Manter as 15 imagens imutaveis mais recentes para rollback e controle FinOps"
-        selection = {
-          tagStatus   = "any"
-          countType   = "imageCountMoreThan"
-          countNumber = 15
-        }
-        action = {
-          type = "expire"
-        }
-      }
-    ]
-  })
+  policy     = local.ecr_finops_lifecycle_policy
 }
 
 # ==============================================================================
@@ -203,7 +200,10 @@ data "aws_iam_policy_document" "github_actions_permissions" {
     ]
     resources = [
       aws_ecr_repository.api.arn,
-      aws_ecr_repository.frontend.arn
+      aws_ecr_repository.frontend.arn,
+      aws_ecr_repository.prometheus.arn,
+      aws_ecr_repository.prometheus_sd.arn,
+      aws_ecr_repository.grafana.arn
     ]
   }
 
@@ -224,8 +224,29 @@ data "aws_iam_policy_document" "github_actions_permissions" {
     ]
     resources = [
       local.ecs_api_service_arn,
-      local.ecs_frontend_service_arn
+      local.ecs_frontend_service_arn,
+      local.ecs_grafana_service_arn
     ]
+  }
+
+  statement {
+    sid    = "ECSStandardMonitoringServiceControl"
+    effect = "Allow"
+    actions = [
+      "ecs:DescribeServices",
+      "ecs:UpdateService"
+    ]
+    resources = [local.ecs_prometheus_service_arn]
+  }
+
+  statement {
+    sid    = "ECSTaskDefinitionControl"
+    effect = "Allow"
+    actions = [
+      "ecs:DescribeTaskDefinition",
+      "ecs:RegisterTaskDefinition"
+    ]
+    resources = ["*"] # API ECS exige * para RegisterTaskDefinition e DescribeTaskDefinition
   }
 
   statement {
@@ -235,8 +256,10 @@ data "aws_iam_policy_document" "github_actions_permissions" {
     resources = [
       local.ecs_api_deployment_arn,
       local.ecs_frontend_deployment_arn,
+      local.ecs_grafana_deployment_arn,
       local.ecs_api_service_arn,
-      local.ecs_frontend_service_arn
+      local.ecs_frontend_service_arn,
+      local.ecs_grafana_service_arn
     ]
   }
 
@@ -253,7 +276,8 @@ data "aws_iam_policy_document" "github_actions_permissions" {
     actions = ["iam:PassRole"]
     resources = [
       aws_iam_role.ecs_execution.arn,
-      aws_iam_role.ecs_infrastructure.arn
+      aws_iam_role.ecs_infrastructure.arn,
+      local.ecs_prometheus_task_role_arn
     ]
 
     condition {
@@ -343,12 +367,7 @@ resource "aws_ecs_express_gateway_service" "api" {
   health_check_path       = "/health"
   wait_for_steady_state   = false # Evita erro ListServiceDeployments (>3 meses) do waiter AWS v6.74.0
 
-  network_configuration = length(var.ecs_subnet_ids) > 0 ? [
-    {
-      subnets         = toset(var.ecs_subnet_ids)
-      security_groups = toset(var.ecs_security_group_ids)
-    }
-  ] : null
+  network_configuration = local.ecs_network_config
 
   primary_container {
     image          = "${aws_ecr_repository.api.repository_url}:${var.image_tag}"
@@ -392,6 +411,11 @@ resource "aws_ecs_express_gateway_service" "api" {
     environment {
       name  = "DISABLE_PUBLIC_METRICS"
       value = var.disable_public_metrics ? "true" : "false"
+    }
+
+    environment {
+      name  = "METRICS_SCRAPE_TOKEN"
+      value = var.metrics_scrape_token
     }
 
     environment {
@@ -441,12 +465,7 @@ resource "aws_ecs_express_gateway_service" "frontend" {
   health_check_path       = "/_stcore/health"
   wait_for_steady_state   = false
 
-  network_configuration = length(var.ecs_subnet_ids) > 0 ? [
-    {
-      subnets         = toset(var.ecs_subnet_ids)
-      security_groups = toset(var.ecs_security_group_ids)
-    }
-  ] : null
+  network_configuration = local.ecs_network_config
 
   primary_container {
     image          = "${aws_ecr_repository.frontend.repository_url}:${var.frontend_image_tag}"

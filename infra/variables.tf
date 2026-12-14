@@ -360,3 +360,106 @@ variable "mlflow_rds_skip_final_snapshot" {
   type        = bool
   default     = false
 }
+
+variable "enable_cloud_prometheus_grafana" {
+  description = "Quando true (junto com create_ecs = true), provisiona Prometheus privado em VPC (ecs_file_sd) + Grafana HTTPS no ECS"
+  type        = bool
+  default     = true
+}
+
+variable "ecs_vpc_id" {
+  description = "VPC ID opcional para os serviços ECS e Cloud Map (se vazio, deduz de ecs_subnet_ids ou usa VPC default)"
+  type        = string
+  default     = ""
+}
+
+variable "prometheus_ecr_repository_name" {
+  description = "Nome do repositório ECR para a imagem Prometheus do ECS"
+  type        = string
+  default     = "predicao-enem-regressao-prometheus"
+}
+
+variable "prometheus_sd_ecr_repository_name" {
+  description = "Nome do repositório ECR para o sidecar ECS Service Discovery (ecs_file_sd.py)"
+  type        = string
+  default     = "predicao-enem-regressao-prometheus-sd"
+}
+
+variable "grafana_ecr_repository_name" {
+  description = "Nome do repositório ECR para a imagem Grafana OSS provisionada (13 painéis)"
+  type        = string
+  default     = "predicao-enem-regressao-grafana"
+}
+
+variable "prometheus_image_tag" {
+  description = "Tag imutável (SHA de commit) da imagem Prometheus no ECR"
+  type        = string
+  default     = "latest"
+}
+
+variable "prometheus_sd_image_tag" {
+  description = "Tag imutável (SHA de commit) da imagem do sidecar ECS SD no ECR"
+  type        = string
+  default     = "latest"
+}
+
+variable "grafana_image_tag" {
+  description = "Tag imutável (SHA de commit) da imagem Grafana no ECR"
+  type        = string
+  default     = "latest"
+}
+
+variable "prometheus_ecs_cpu" {
+  description = "vCPU da task Fargate Prometheus + sidecar ECS SD (512 = 0,5 vCPU)"
+  type        = string
+  default     = "512"
+}
+
+variable "prometheus_ecs_memory" {
+  description = "Memória RAM em MiB da task Fargate Prometheus + sidecar ECS SD (1024 = 1 GB)"
+  type        = string
+  default     = "1024"
+}
+
+variable "grafana_ecs_cpu" {
+  description = "vCPU da task Fargate Grafana no ECS Express Mode (256 = 0,25 vCPU)"
+  type        = string
+  default     = "256"
+}
+
+variable "grafana_ecs_memory" {
+  description = "Memória RAM em MiB da task Fargate Grafana no ECS Express Mode (512 = 0,5 GB)"
+  type        = string
+  default     = "512"
+}
+
+variable "grafana_admin_user" {
+  description = "Usuário administrador configurado no Grafana em nuvem"
+  type        = string
+  default     = "admin"
+}
+
+variable "grafana_admin_password" {
+  description = "Senha forte obrigatória (>= 10 caracteres, != 'admin') para o Grafana no ECS"
+  type        = string
+  default     = ""
+  sensitive   = true
+}
+
+variable "metrics_scrape_token" {
+  description = "Token Bearer interno para o Prometheus raspar /metrics na VPC mesmo quando disable_public_metrics = true"
+  type        = string
+  default     = ""
+  sensitive   = true
+}
+
+variable "observability_log_retention_days" {
+  description = "Dias de retenção dos logs CloudWatch do Prometheus/SD no ECS"
+  type        = number
+  default     = 14
+
+  validation {
+    condition     = var.observability_log_retention_days >= 1
+    error_message = "observability_log_retention_days deve ser >= 1."
+  }
+}

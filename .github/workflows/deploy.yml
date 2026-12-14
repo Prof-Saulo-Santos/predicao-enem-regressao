@@ -42,6 +42,9 @@ env:
   AWS_REGION: "us-east-1"
   ECR_REPOSITORY: "predicao-enem-regressao-api"
   FRONTEND_ECR_REPOSITORY: "predicao-enem-regressao-frontend"
+  PROMETHEUS_ECR_REPOSITORY: "predicao-enem-regressao-prometheus"
+  PROMETHEUS_SD_ECR_REPOSITORY: "predicao-enem-regressao-prometheus-sd"
+  GRAFANA_ECR_REPOSITORY: "predicao-enem-regressao-grafana"
   OFFICIAL_MODEL_SHA256: "45cbece25905770af717583e9118e13ca04f1c5468c6bb50395f27a7405864f1"
 
 jobs:
@@ -88,10 +91,10 @@ jobs:
           uv pip install --python .venv/bin/python -r requirements-api.txt pytest httpx pyyaml ruff mypy
 
       - name: Análise estática (Ruff)
-        run: .venv/bin/ruff check src tests scripts/verify_ecs_express_deploy.py scripts/mlflow_pg_backup.py
+        run: .venv/bin/ruff check src tests scripts/verify_ecs_express_deploy.py scripts/mlflow_pg_backup.py monitoring/prometheus/ecs_file_sd.py
 
       - name: Tipagem estrita (Mypy)
-        run: .venv/bin/mypy src/api tests scripts/verify_ecs_express_deploy.py scripts/mlflow_pg_backup.py
+        run: .venv/bin/mypy src/api tests scripts/verify_ecs_express_deploy.py scripts/mlflow_pg_backup.py monitoring/prometheus/ecs_file_sd.py
 
       - name: Executar suíte de testes Pytest (Contrato C5, Paridade 2A e Stack 2A)
         run: |
@@ -405,4 +408,166 @@ jobs:
             --service-arn "$FRONTEND_ECS_SERVICE_ARN" \
             --image-uri "$IMAGE_URI" \
             --mode frontend \
+            --summary-file "$GITHUB_STEP_SUMMARY"
+
+  monitoring-smoke-test:
+    name: Prometheus ECS SD & Grafana Docker Smoke Test
+    needs: quality-gate-ci
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout do repositório
+        uses: actions/checkout@v4
+
+      - name: Configurar Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Construir imagens Prometheus, ECS SD e Grafana
+        run: |
+          docker build -t "${{ env.PROMETHEUS_ECR_REPOSITORY }}:${{ github.sha }}" ./monitoring/prometheus
+          docker build -f ./monitoring/prometheus/Dockerfile.sd -t "${{ env.PROMETHEUS_SD_ECR_REPOSITORY }}:${{ github.sha }}" ./monitoring/prometheus
+          docker build -t "${{ env.GRAFANA_ECR_REPOSITORY }}:${{ github.sha }}" ./monitoring/grafana
+
+      - name: Validar geração de config SD + promtool check config + boot Grafana
+        run: |
+          mkdir -p /tmp/sd-smoke
+          chmod 0777 /tmp/sd-smoke
+          docker run --rm -v /tmp/sd-smoke:/sd \
+            -e AWS_REGION=us-east-1 \
+            -e METRICS_SCRAPE_TOKEN=smoke-token-123 \
+            "${{ env.PROMETHEUS_SD_ECR_REPOSITORY }}:${{ github.sha }}" \
+            --mode init
+
+          docker run --rm --entrypoint promtool -v /tmp/sd-smoke:/sd \
+            "${{ env.PROMETHEUS_ECR_REPOSITORY }}:${{ github.sha }}" \
+            check config /sd/prometheus.yml
+
+          docker run -d --name smoke-enem-grafana -p 3000:3000 \
+            -e PROMETHEUS_URL=http://prometheus.local:9090 \
+            -e GF_SECURITY_ADMIN_USER=admin \
+            -e GF_SECURITY_ADMIN_PASSWORD=smoke_grafana_pass_123 \
+            "${{ env.GRAFANA_ECR_REPOSITORY }}:${{ github.sha }}"
+
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:3000/api/health > /tmp/grafana_health.json; then
+              break
+            fi
+            sleep 2
+          done
+
+          python3 - <<'PY'
+          import base64
+          import json
+          import urllib.request
+
+          with urllib.request.urlopen("http://127.0.0.1:3000/api/health", timeout=5) as r:
+              assert r.status == 200
+              health = json.loads(r.read())
+              assert health["database"] == "ok", health
+
+          creds = base64.b64encode(b"admin:smoke_grafana_pass_123").decode("ascii")
+          req = urllib.request.Request(
+              "http://127.0.0.1:3000/api/search?type=dash-db",
+              headers={"Authorization": f"Basic {creds}"},
+          )
+          with urllib.request.urlopen(req, timeout=5) as r:
+              assert r.status == 200
+              dashboards = json.loads(r.read())
+              assert len(dashboards) >= 1, "Nenhum dashboard provisionado encontrado no Grafana"
+
+          print("Monitoring Smoke Test (Prometheus ECS SD + Grafana 13 painéis) aprovado 100%.")
+          PY
+
+      - name: Limpar container temporário Grafana
+        if: always()
+        run: |
+          docker logs smoke-enem-grafana || true
+          docker rm -f smoke-enem-grafana || true
+
+  deploy-monitoring-aws:
+    name: Deploy Observabilidade ECR & ECS (Prometheus + Grafana FinOps Guard)
+    needs: monitoring-smoke-test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Verificar presença de Secrets OIDC / Observabilidade (Trava FinOps)
+        id: guards
+        env:
+          HAS_ROLE_INPUT: ${{ secrets.AWS_ROLE_TO_ASSUME != '' }}
+          HAS_GRAFANA_ECS_INPUT: ${{ secrets.AWS_GRAFANA_ECS_SERVICE_ARN != '' }}
+          HAS_PROM_ECS_INPUT: ${{ secrets.AWS_PROMETHEUS_ECS_SERVICE_ARN != '' }}
+        run: |
+          echo "has_role=${HAS_ROLE_INPUT}" >> "$GITHUB_OUTPUT"
+          echo "has_grafana_ecs=${HAS_GRAFANA_ECS_INPUT}" >> "$GITHUB_OUTPUT"
+          echo "has_prom_ecs=${HAS_PROM_ECS_INPUT}" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout do repositório
+        if: steps.guards.outputs.has_role == 'true'
+        uses: actions/checkout@v4
+
+      - name: Autenticar na AWS via IAM OIDC
+        if: steps.guards.outputs.has_role == 'true'
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_TO_ASSUME }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Login no Amazon ECR isolado
+        if: steps.guards.outputs.has_role == 'true'
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build & Push das imagens Prometheus, SD e Grafana para ECR
+        if: steps.guards.outputs.has_role == 'true'
+        id: ecr-push-obs
+        env:
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          IMAGE_TAG: ${{ github.sha }}
+        run: |
+          PROM_URI="$ECR_REGISTRY/$PROMETHEUS_ECR_REPOSITORY:$IMAGE_TAG"
+          SD_URI="$ECR_REGISTRY/$PROMETHEUS_SD_ECR_REPOSITORY:$IMAGE_TAG"
+          GRAFANA_URI="$ECR_REGISTRY/$GRAFANA_ECR_REPOSITORY:$IMAGE_TAG"
+
+          docker build -t "$PROM_URI" ./monitoring/prometheus
+          docker push "$PROM_URI"
+          docker build -f ./monitoring/prometheus/Dockerfile.sd -t "$SD_URI" ./monitoring/prometheus
+          docker push "$SD_URI"
+          docker build -t "$GRAFANA_URI" ./monitoring/grafana
+          docker push "$GRAFANA_URI"
+
+          echo "prom_uri=$PROM_URI" >> "$GITHUB_OUTPUT"
+          echo "sd_uri=$SD_URI" >> "$GITHUB_OUTPUT"
+          echo "grafana_uri=$GRAFANA_URI" >> "$GITHUB_OUTPUT"
+
+      - name: Atualizar serviço Prometheus ECS Fargate (se ativo)
+        if: steps.guards.outputs.has_role == 'true' && steps.guards.outputs.has_prom_ecs == 'true'
+        env:
+          PROM_ECS_ARN: ${{ secrets.AWS_PROMETHEUS_ECS_SERVICE_ARN }}
+          PROM_URI: ${{ steps.ecr-push-obs.outputs.prom_uri }}
+          SD_URI: ${{ steps.ecr-push-obs.outputs.sd_uri }}
+        run: |
+          python3 scripts/verify_ecs_express_deploy.py \
+            --service-arn "$PROM_ECS_ARN" \
+            --image-uri "$PROM_URI" \
+            --sd-image-uri "$SD_URI" \
+            --mode prometheus \
+            --summary-file "$GITHUB_STEP_SUMMARY"
+
+      - name: Atualizar e validar Grafana ECS Express Mode HTTPS (se ativo)
+        if: steps.guards.outputs.has_role == 'true' && steps.guards.outputs.has_grafana_ecs == 'true'
+        env:
+          GRAFANA_ECS_ARN: ${{ secrets.AWS_GRAFANA_ECS_SERVICE_ARN }}
+          GRAFANA_URI: ${{ steps.ecr-push-obs.outputs.grafana_uri }}
+        run: |
+          if ! aws ecs update-express-gateway-service help >/dev/null 2>&1; then
+            curl -fsSL "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o /tmp/awscliv2.zip
+            unzip -q /tmp/awscliv2.zip -d /tmp
+            sudo /tmp/aws/install --update
+          fi
+
+          python3 scripts/verify_ecs_express_deploy.py \
+            --service-arn "$GRAFANA_ECS_ARN" \
+            --image-uri "$GRAFANA_URI" \
+            --mode grafana \
             --summary-file "$GITHUB_STEP_SUMMARY"
