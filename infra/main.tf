@@ -13,6 +13,10 @@ locals {
   ecs_frontend_service_arn    = "arn:aws:ecs:${var.aws_region}:${local.account_id}:service/${var.project_name}-cluster/${var.project_name}-frontend"
   ecs_api_deployment_arn      = "arn:aws:ecs:${var.aws_region}:${local.account_id}:service-deployment/${var.project_name}-cluster/${var.project_name}-api/*"
   ecs_frontend_deployment_arn = "arn:aws:ecs:${var.aws_region}:${local.account_id}:service-deployment/${var.project_name}-cluster/${var.project_name}-frontend/*"
+  api_min_tasks               = var.high_availability_multi_az ? max(2, var.api_min_task_count) : var.api_min_task_count
+  api_max_tasks               = var.high_availability_multi_az ? max(4, var.api_max_task_count, local.api_min_tasks) : max(var.api_min_task_count, var.api_max_task_count)
+  frontend_min_tasks          = var.high_availability_multi_az ? max(2, var.frontend_min_task_count) : var.frontend_min_task_count
+  frontend_max_tasks          = var.high_availability_multi_az ? max(2, var.frontend_max_task_count, local.frontend_min_tasks) : max(var.frontend_min_task_count, var.frontend_max_task_count)
   github_oidc_arn = (
     var.create_github_oidc_provider
     ? aws_iam_openid_connect_provider.github[0].arn
@@ -404,8 +408,8 @@ resource "aws_ecs_express_gateway_service" "api" {
   scaling_target {
     auto_scaling_metric       = "AVERAGE_CPU"
     auto_scaling_target_value = 70
-    min_task_count            = 1
-    max_task_count            = 2
+    min_task_count            = local.api_min_tasks
+    max_task_count            = local.api_max_tasks
   }
 
   # Evita drift quando o CI/CD atualiza a tag SHA imutável no serviço ativo
@@ -457,8 +461,8 @@ resource "aws_ecs_express_gateway_service" "frontend" {
   scaling_target {
     auto_scaling_metric       = "AVERAGE_CPU"
     auto_scaling_target_value = 70
-    min_task_count            = 1
-    max_task_count            = 1
+    min_task_count            = local.frontend_min_tasks
+    max_task_count            = local.frontend_max_tasks
   }
 
   # Evita drift quando o CI/CD atualiza a tag SHA imutável no serviço ativo

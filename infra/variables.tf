@@ -160,3 +160,53 @@ variable "waf_target_resource_arn" {
   type        = string
   default     = ""
 }
+
+variable "high_availability_multi_az" {
+  description = "Quando true, promove min_task_count >= 2 em API e Frontend para redundância ativa-ativa Multi-AZ (manter false no modo FinOps acadêmico)"
+  type        = bool
+  default     = false
+}
+
+variable "api_min_task_count" {
+  description = "Quantidade mínima de tasks Fargate da API (sobrescrita para >= 2 quando high_availability_multi_az = true)"
+  type        = number
+  default     = 1
+
+  validation {
+    condition     = var.api_min_task_count >= 1
+    error_message = "api_min_task_count deve ser maior ou igual a 1."
+  }
+}
+
+variable "api_max_task_count" {
+  description = "Quantidade máxima de tasks Fargate da API"
+  type        = number
+  default     = 2
+
+  validation {
+    condition     = var.api_max_task_count >= 1
+    error_message = "api_max_task_count deve ser maior ou igual a 1."
+  }
+}
+
+variable "frontend_min_task_count" {
+  description = "Quantidade mínima de tasks Fargate do Frontend Streamlit (sobrescrita para >= 2 quando high_availability_multi_az = true)"
+  type        = number
+  default     = 1
+
+  validation {
+    condition     = var.frontend_min_task_count >= 1
+    error_message = "frontend_min_task_count deve ser maior ou igual a 1."
+  }
+}
+
+variable "frontend_max_task_count" {
+  description = "Quantidade máxima de tasks Fargate do Frontend Streamlit"
+  type        = number
+  default     = 1
+
+  validation {
+    condition     = var.frontend_max_task_count >= 1
+    error_message = "frontend_max_task_count deve ser maior ou igual a 1."
+  }
+}

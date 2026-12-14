@@ -82,3 +82,14 @@ output "waf_web_acl_arn" {
   description = "ARN do AWS WAFv2 WebACL regional (disponível quando enable_waf = true)"
   value       = try(aws_wafv2_web_acl.api_edge[0].arn, null)
 }
+
+output "ecs_scaling_profile" {
+  description = "Perfil efetivo de escala Multi-AZ aplicado aos serviços ECS Express Mode"
+  value = {
+    high_availability_multi_az = var.high_availability_multi_az
+    api_min_tasks              = local.api_min_tasks
+    api_max_tasks              = local.api_max_tasks
+    frontend_min_tasks         = local.frontend_min_tasks
+    frontend_max_tasks         = local.frontend_max_tasks
+  }
+}

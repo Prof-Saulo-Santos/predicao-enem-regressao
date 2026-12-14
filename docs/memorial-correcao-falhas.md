@@ -17,7 +17,7 @@ Este memorial registra cronologicamente todas as correções planejadas em [anal
 | **F09** | Fase 2 | ECR `IMMUTABLE`, retenção de 15 imagens e remoção de drift `:latest` | ✅ Concluída | `14/12/2026` |
 | **F11** | Fase 2 | Menor privilégio IAM (ARNs específicos) na role OIDC do GitHub Actions | ✅ Concluída | `14/12/2026` |
 | **F04** | Fase 3 | Hardening de borda (WAF, auth, `/metrics` privado, Service Connect, CORS/XSRF) | ✅ Concluída | `14/12/2026` |
-| **F07** | Fase 3 | Parametrização `min_task_count` para redundância real Multi-AZ | ⏳ Pendente | — |
+| **F07** | Fase 3 | Parametrização `min_task_count` para redundância real Multi-AZ | ✅ Concluída | `14/12/2026` |
 | **F08** | Fase 3 | Calibração de RAM e *Auto Scaling* complementar para lotes de 10.000 linhas | ⏳ Pendente | — |
 | **F10** | Fase 4 | Backup automatizado `pg_dump` do MLflow para S3 / módulo RDS | ⏳ Pendente | — |
 
@@ -997,3 +997,71 @@ resource "aws_wafv2_web_acl" "api_edge" {
 * `.venv/bin/ruff check src tests scripts/verify_ecs_express_deploy.py frontend/app.py` e `.venv/bin/mypy src/api tests scripts/verify_ecs_express_deploy.py` — limpos (`10 source files`).
 * `frontend/.venv/bin/python` — envio de header `X-API-Key` validado em `_requisitar` (`frontend _requisitar X-API-Key OK`).
 * `.venv/bin/pytest -v` — **`45 passed`** (`100%`, incluindo `test_hardening_borda_auth_metrics_docs_e_rate_limit`).
+
+---
+
+#### Correção F07 — Parametrização de `min_task_count` e `max_task_count` para redundância Multi-AZ
+
+* **Arquivos alterados:** [`infra/main.tf`](../infra/main.tf), [`infra/variables.tf`](../infra/variables.tf), [`infra/outputs.tf`](../infra/outputs.tf), [`infra/terraform.tfvars.example`](../infra/terraform.tfvars.example)
+
+##### O que tínhamos antes da alteração
+Em `infra/main.tf`, ambos os serviços ECS Express Mode possuíam contagens de tasks fixas em código (`min_task_count = 1`, `max_task_count = 2` na API e `min_task_count = 1`, `max_task_count = 1` no Frontend), impedindo ativar redundância ativa-ativa Multi-AZ (`min_task_count >= 2`) por variáveis de ambiente/perfil Terraform.
+
+##### Trecho de código do arquivo original
+
+`infra/main.tf` (blocos `scaling_target` de `api` e `frontend` antes da alteração):
+```hcl
+  # api
+  scaling_target {
+    auto_scaling_metric       = "AVERAGE_CPU"
+    auto_scaling_target_value = 70
+    min_task_count            = 1
+    max_task_count            = 2
+  }
+
+  # frontend
+  scaling_target {
+    auto_scaling_metric       = "AVERAGE_CPU"
+    auto_scaling_target_value = 70
+    min_task_count            = 1
+    max_task_count            = 1
+  }
+```
+
+##### Trecho de código alterado
+
+`infra/main.tf` (`locals` e `scaling_target` parametrizados):
+```hcl
+locals {
+  ...
+  api_min_tasks      = var.high_availability_multi_az ? max(2, var.api_min_task_count) : var.api_min_task_count
+  api_max_tasks      = var.high_availability_multi_az ? max(4, var.api_max_task_count, local.api_min_tasks) : max(var.api_min_task_count, var.api_max_task_count)
+  frontend_min_tasks = var.high_availability_multi_az ? max(2, var.frontend_min_task_count) : var.frontend_min_task_count
+  frontend_max_tasks = var.high_availability_multi_az ? max(2, var.frontend_max_task_count, local.frontend_min_tasks) : max(var.frontend_min_task_count, var.frontend_max_task_count)
+}
+
+  # api
+  scaling_target {
+    auto_scaling_metric       = "AVERAGE_CPU"
+    auto_scaling_target_value = 70
+    min_task_count            = local.api_min_tasks
+    max_task_count            = local.api_max_tasks
+  }
+
+  # frontend
+  scaling_target {
+    auto_scaling_metric       = "AVERAGE_CPU"
+    auto_scaling_target_value = 70
+    min_task_count            = local.frontend_min_tasks
+    max_task_count            = local.frontend_max_tasks
+  }
+```
+
+##### Como ficou após a alteração
+1. **Perfil FinOps preservado por padrão:** com `high_availability_multi_az = false`, o sistema mantém `1` task mínima (API `1–2`, Frontend `1–1`) para custo mínimo na banca.
+2. **Ativação Multi-AZ em 1 flag:** ao definir `-var="high_availability_multi_az=true"` (ou ajustar `api_min_task_count` / `frontend_min_task_count`), ambos os serviços passam automaticamente para no mínimo `2` tasks em paralelo (`API 2–4`, `Frontend 2–2`), garantindo redundância real entre Zonas de Disponibilidade.
+3. **Observabilidade no output:** o output `ecs_scaling_profile` expõe os valores efetivos aplicados.
+
+##### Validação Executada
+* `terraform -chdir=infra fmt -check -recursive` e `terraform -chdir=infra validate` — `Success! The configuration is valid.`
+* `.venv/bin/pytest -v` — **`45 passed`** (`100%`).
