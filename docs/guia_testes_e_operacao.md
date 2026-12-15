@@ -155,21 +155,26 @@ docker compose rm -f enem-api prometheus grafana
      docker push 703671922740.dkr.ecr.us-east-1.amazonaws.com/predicao-enem-regressao-grafana:"$TAG"
      ```
 2. **Ligar API + Frontend + Prometheus (VPC privada) + Grafana (HTTPS) juntos (`create_ecs=true`):**
-   *(Defina uma senha forte para o Grafana com `>= 10` caracteres via `-var` ou em `infra/terraform.tfvars`.)*
-   ```bash
-   TAG=$(git rev-parse HEAD)
-   terraform -chdir=infra apply \
-     -var="create_ecs=true" \
-     -var="image_tag=$TAG" \
-     -var="frontend_image_tag=$TAG" \
-     -var="prometheus_image_tag=$TAG" \
-     -var="prometheus_sd_image_tag=$TAG" \
-     -var="grafana_image_tag=$TAG" \
-     -var="grafana_admin_password=SUA_SENHA_FORTE_AQUI"
-   terraform -chdir=infra output ecs_service_url
-   terraform -chdir=infra output frontend_service_url
-   terraform -chdir=infra output grafana_service_url
-   ```
+   * **Forma automática recomendada (descobre automaticamente as últimas tags de cada ECR e solicita a senha do Grafana de forma oculta):**
+     ```bash
+     ./scripts/aws_up.sh            # Liga os 4 serviços descobrindo as últimas tags no ECR
+     ./scripts/aws_up.sh status     # Confere endpoints HTTPS (/health, /_stcore/health, /api/health)
+     ```
+   * **Ou manualmente via Terraform (definindo senha forte `>= 10` caracteres via `-var` ou em `infra/terraform.tfvars`):**
+     ```bash
+     TAG=$(git rev-parse HEAD)
+     terraform -chdir=infra apply \
+       -var="create_ecs=true" \
+       -var="image_tag=$TAG" \
+       -var="frontend_image_tag=$TAG" \
+       -var="prometheus_image_tag=$TAG" \
+       -var="prometheus_sd_image_tag=$TAG" \
+       -var="grafana_image_tag=$TAG" \
+       -var="grafana_admin_password=<DEFINA_SUA_SENHA_FORTE>"
+     terraform -chdir=infra output ecs_service_url
+     terraform -chdir=infra output frontend_service_url
+     terraform -chdir=infra output grafana_service_url
+     ```
    *(Com `wait_for_steady_state = false`, aguarde ~2 min até os endpoints HTTPS responderem. O Prometheus descobre dinamicamente todas as tasks ativas da API via `ecs_file_sd.py` dentro da VPC usando Cloud Map privado `prometheus.tcc-enem-equidade-mlops.local:9090`, mantendo a porta `9090` fechada à internet pública, enquanto o Grafana entrega os 13 painéis via `grafana_service_url`.)*
 3. *(Opcional)* **Alternativa híbrida local (quando `enable_cloud_prometheus_grafana=false`):** copie [`monitoring/prometheus/prometheus.aws.yml`](../monitoring/prometheus/prometheus.aws.yml) para `monitoring/prometheus/prometheus.aws.local.yml` (ignorado pelo Git), substitua `SEU-SERVICO.ecs.us-east-1.on.aws` pelo domínio de `ecs_service_url` (**sem `https://`**) e rode:
    ```bash
@@ -178,7 +183,8 @@ docker compose rm -f enem-api prometheus grafana
    ```
 4. **Desligamento sob demanda pós-teste (`create_ecs=false`):**
    ```bash
-   terraform -chdir=infra apply -var="create_ecs=false"
+   ./scripts/aws_up.sh down
+   # ou: terraform -chdir=infra apply -var="create_ecs=false"
    ```
    *(Desliga **todos** os recursos de compute e rede temporária — API, Streamlit, Prometheus, sidecar SD, Grafana, Cloud Map, Security Groups e ALBs — mantendo S3, dados DVC, backups MLflow e os 5 repositórios ECR protegidos com `force_destroy = false` e `lifecycle { prevent_destroy = true }`.)*
 

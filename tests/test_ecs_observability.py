@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import subprocess
 from pathlib import Path
 from typing import Any, Dict, List
 
@@ -168,3 +169,48 @@ def test_write_prometheus_runtime_files_ajusta_chown_quando_root(
     assert (paths["config"], 65534, 65534) in chown_calls
     assert (paths["targets"], 65534, 65534) in chown_calls
     assert (paths["token"], 65534, 65534) in chown_calls
+
+
+def test_aws_up_script_descobre_tags_ecr_e_falha_fechado_sem_imagem(
+    tmp_path: Path,
+) -> None:
+    """Valida scripts/aws_up.sh --dry-run com mock da AWS CLI e fail-closed para ECR vazio."""
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+    fake_aws = fake_bin / "aws"
+    fake_aws.write_text(
+        "#!/usr/bin/env bash\n"
+        "if [[ \"$*\" == *\"predicao-enem-regressao-prometheus-sd\"* ]]; then\n"
+        "  echo \"d874b2e-sd\"\n"
+        "elif [[ \"$*\" == *\"describe-images\"* ]]; then\n"
+        "  echo \"991013f-app\"\n"
+        "fi\n",
+        encoding="utf-8",
+    )
+    fake_aws.chmod(0o755)
+
+    env = dict(os.environ)
+    env["PATH"] = f"{fake_bin}:{env.get('PATH', '')}"
+
+    proc = subprocess.run(
+        ["bash", str(REPO_ROOT / "scripts" / "aws_up.sh"), "--dry-run"],
+        capture_output=True,
+        text=True,
+        env=env,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert '-var="image_tag=991013f-app"' in proc.stdout
+    assert '-var="prometheus_sd_image_tag=d874b2e-sd"' in proc.stdout
+
+    # Simula repositório ECR sem nenhuma imagem (fail-closed)
+    fake_aws.write_text("#!/usr/bin/env bash\necho \"None\"\n", encoding="utf-8")
+    proc_fail = subprocess.run(
+        ["bash", str(REPO_ROOT / "scripts" / "aws_up.sh"), "--dry-run"],
+        capture_output=True,
+        text=True,
+        env=env,
+        check=False,
+    )
+    assert proc_fail.returncode != 0
+    assert "Nenhuma imagem com tag encontrada" in proc_fail.stderr
