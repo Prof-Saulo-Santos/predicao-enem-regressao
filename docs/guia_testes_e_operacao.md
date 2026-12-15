@@ -1,6 +1,6 @@
 # 🧪 Guia Prático — Como Testar a Aplicação (`ENEM Equidade C5`, Front-end & Stack AWS/MLOps)
 
-**Módulos Testados:** [`src/api/`](../src/api/), [`tests/`](../tests/), [`models/enem.pkl`](../models/enem.pkl), [`frontend/`](../frontend/), [`Dockerfile`](../Dockerfile), [`docker-compose.yml`](../docker-compose.yml), [`infra/`](../infra/), [`monitoring/`](../monitoring/), [`.github/workflows/deploy.yml`](../.github/workflows/deploy.yml)  
+**Módulos Testados:** [`src/api/`](../src/api/), [`tests/`](../tests/), [`models/enem.pkl`](../models/enem.pkl), [`frontend/`](../frontend/), [`scripts/`](../scripts/), [`Dockerfile`](../Dockerfile), [`docker-compose.yml`](../docker-compose.yml), [`infra/`](../infra/), [`monitoring/`](../monitoring/), [`.github/workflows/deploy.yml`](../.github/workflows/deploy.yml)  
 **Modelo Ativo:** `cenario_5_sensibilidade_tp_escola_8` (**C5 — 8 features**, `SHA-256 = 45cbece25905770af717583e9118e13ca04f1c5468c6bb50395f27a7405864f1`)
 
 ---
@@ -20,12 +20,15 @@ Este repositório separa integralmente o projeto de ML/MLOps (`.venv/` na raiz) 
 
 **Onde rodar:** **Terminal 1** (raiz `/home/saulo/mba/tcc/predicao-enem-regressao`).
 
-Executa lint/imports (`ruff`), tipagem estrita (`mypy`) e os **`35` testes automatizados** cobrindo contrato C5, regras cruzadas `1A` (`TP_ENSINO_COD × TP_ESCOLA × TP_ANO_CONCLUIU`), anti-leakage `extra="forbid"`, métricas Prometheus, paridade estrita com `joblib.load`, monotonicidade sociológica, SLA `< 500 ms` e os `13` painéis do Grafana ([`tests/test_api_contract.py`](../tests/test_api_contract.py) e [`tests/test_model_inference.py`](../tests/test_model_inference.py)):
+Executa lint/imports (`ruff`), tipagem estrita (`mypy` sobre `14` arquivos) e os **`62` testes automatizados** cobrindo contrato C5, regras cruzadas `1A` (`TP_ENSINO_COD × TP_ESCOLA × TP_ANO_CONCLUIU`), anti-leakage `extra="forbid"`, validação `SHA-256` *fail-closed* e paridade `.ubj`, `/health` `503` se degradado, proteção de borda (`API_AUTH_TOKEN`, `/metrics`, `/docs`, *rate limit*), *chunking* e trava de concorrência `503` em lotes de `10.000` linhas, métricas Prometheus/CloudWatch EMF, os `13` painéis do Grafana, verificação pós-deploy HTTPS/rollback no ECS, *service discovery* (`ecs_file_sd.py` / `aws_up.sh`) e backup/restore `pg_dump` do MLflow ([`tests/test_api_contract.py`](../tests/test_api_contract.py), [`tests/test_model_inference.py`](../tests/test_model_inference.py), [`tests/test_deploy_verification.py`](../tests/test_deploy_verification.py), [`tests/test_ecs_observability.py`](../tests/test_ecs_observability.py) e [`tests/test_mlflow_backup.py`](../tests/test_mlflow_backup.py)):
 
 ```bash
-.venv/bin/ruff check src tests
-.venv/bin/mypy src/api tests
+.venv/bin/ruff check src tests scripts/verify_ecs_express_deploy.py scripts/mlflow_pg_backup.py monitoring/prometheus/ecs_file_sd.py
+.venv/bin/mypy src/api tests scripts/verify_ecs_express_deploy.py scripts/mlflow_pg_backup.py monitoring/prometheus/ecs_file_sd.py
 .venv/bin/pytest -v
+
+# Lint opcional do cliente Streamlit (mesma checagem do job frontend-smoke-test):
+uvx ruff check frontend/app.py
 ```
 
 ---
