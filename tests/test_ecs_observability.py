@@ -214,3 +214,84 @@ def test_aws_up_script_descobre_tags_ecr_e_falha_fechado_sem_imagem(
     )
     assert proc_fail.returncode != 0
     assert "Nenhuma imagem com tag encontrada" in proc_fail.stderr
+
+
+def test_aws_up_script_gera_senha_temporaria_e_respeita_override(
+    tmp_path: Path,
+) -> None:
+    """Valida geração automática de senha temporária e override seguro via ambiente."""
+    fake_bin = tmp_path / "bin"
+    fake_bin.mkdir()
+
+    fake_aws = fake_bin / "aws"
+    fake_aws.write_text(
+        "#!/usr/bin/env bash\n"
+        "echo \"991013f-tag\"\n",
+        encoding="utf-8",
+    )
+    fake_aws.chmod(0o755)
+
+    captured_pwd = tmp_path / "captured_pwd.txt"
+    captured_args = tmp_path / "captured_args.txt"
+    fake_tf = fake_bin / "terraform"
+    fake_tf.write_text(
+        "#!/usr/bin/env bash\n"
+        "if [[ \"$*\" == *\" output -raw \"* ]]; then\n"
+        "  echo \"https://fake-service.ecs.us-east-1.on.aws\"\n"
+        "  exit 0\n"
+        "fi\n"
+        f"printf '%s' \"${{TF_VAR_grafana_admin_password:-}}\" > \"{captured_pwd}\"\n"
+        f"printf '%s' \"$*\" > \"{captured_args}\"\n",
+        encoding="utf-8",
+    )
+    fake_tf.chmod(0o755)
+
+    base_env = dict(os.environ)
+    base_env["PATH"] = f"{fake_bin}:{base_env.get('PATH', '')}"
+    base_env["TFVARS_FILE"] = str(tmp_path / "absent.tfvars")
+    base_env["AWS_UP_ENV_FILE"] = str(tmp_path / "absent.env")
+    base_env.pop("GRAFANA_ADMIN_PASSWORD", None)
+    base_env.pop("TF_VAR_grafana_admin_password", None)
+
+    # 1) Sem senha configurada -> gera senha temporária forte e exibe ao final
+    proc_auto = subprocess.run(
+        ["bash", str(REPO_ROOT / "scripts" / "aws_up.sh"), "--auto-approve"],
+        capture_output=True,
+        text=True,
+        env=base_env,
+        check=False,
+    )
+    assert proc_auto.returncode == 0, proc_auto.stderr
+    generated = captured_pwd.read_text(encoding="utf-8")
+    assert len(generated) >= 10
+    assert generated.lower() != "admin"
+    assert generated not in captured_args.read_text(encoding="utf-8")
+    assert f"Grafana Senha (sessao): {generated}" in proc_auto.stdout
+
+    # 2) Com GRAFANA_ADMIN_PASSWORD explícita -> usa valor informado sem vazar em stdout
+    env_override = dict(base_env)
+    env_override["GRAFANA_ADMIN_PASSWORD"] = "MinhaSenhaSuperForte123"
+    proc_override = subprocess.run(
+        ["bash", str(REPO_ROOT / "scripts" / "aws_up.sh"), "--auto-approve"],
+        capture_output=True,
+        text=True,
+        env=env_override,
+        check=False,
+    )
+    assert proc_override.returncode == 0, proc_override.stderr
+    assert captured_pwd.read_text(encoding="utf-8") == "MinhaSenhaSuperForte123"
+    assert "MinhaSenhaSuperForte123" not in proc_override.stdout
+    assert "(variavel GRAFANA_ADMIN_PASSWORD)" in proc_override.stdout
+
+    # 3) Senha explícita curta (< 10 chars) falha imediatamente antes de chamar Terraform
+    env_invalid = dict(base_env)
+    env_invalid["GRAFANA_ADMIN_PASSWORD"] = "curta"
+    proc_invalid = subprocess.run(
+        ["bash", str(REPO_ROOT / "scripts" / "aws_up.sh")],
+        capture_output=True,
+        text=True,
+        env=env_invalid,
+        check=False,
+    )
+    assert proc_invalid.returncode != 0
+    assert "Senha invalida" in proc_invalid.stderr

@@ -155,11 +155,12 @@ docker compose rm -f enem-api prometheus grafana
      docker push 703671922740.dkr.ecr.us-east-1.amazonaws.com/predicao-enem-regressao-grafana:"$TAG"
      ```
 2. **Ligar API + Frontend + Prometheus (VPC privada) + Grafana (HTTPS) juntos (`create_ecs=true`):**
-   * **Forma automática recomendada (descobre automaticamente as últimas tags de cada ECR e solicita a senha do Grafana de forma oculta):**
+   * **Forma automática recomendada (descobre automaticamente as últimas tags de cada ECR e gera uma senha temporária forte de sessão para o Grafana sem gravá-la em disco, caso `GRAFANA_ADMIN_PASSWORD` / `infra/terraform.tfvars` não estejam definidos):**
      ```bash
-     ./scripts/aws_up.sh            # Liga os 4 serviços descobrindo as últimas tags no ECR
+     ./scripts/aws_up.sh            # Liga os 4 serviços descobrindo tags e gerando senha temporária
      ./scripts/aws_up.sh status     # Confere endpoints HTTPS (/health, /_stcore/health, /api/health)
      ```
+     *(Use `--prompt-password` se preferir digitar manualmente uma senha própria, ou `--auto-approve` para pular a confirmação do Terraform.)*
    * **Ou manualmente via Terraform (definindo senha forte `>= 10` caracteres via `-var` ou em `infra/terraform.tfvars`):**
      ```bash
      TAG=$(git rev-parse HEAD)
