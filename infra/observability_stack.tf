@@ -254,6 +254,7 @@ resource "aws_ecs_task_definition" "prometheus" {
       name      = "prometheus-sd-init"
       image     = "${aws_ecr_repository.prometheus_sd.repository_url}:${var.prometheus_sd_image_tag}"
       essential = false
+      user      = "0"
       command   = ["--mode", "init"]
       environment = [
         { name = "AWS_REGION", value = var.aws_region },
@@ -355,10 +356,6 @@ resource "aws_ecs_service" "prometheus" {
 
   service_registries {
     registry_arn = aws_service_discovery_service.prometheus[0].arn
-  }
-
-  lifecycle {
-    ignore_changes = [task_definition]
   }
 }
 

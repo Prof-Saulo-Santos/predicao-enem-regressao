@@ -124,6 +124,12 @@ def write_prometheus_runtime_files(
     if not targets_path.exists():
         _atomic_write_text(targets_path, "[]\n", mode=0o644)
 
+    if hasattr(os, "geteuid") and os.geteuid() == 0:
+        os.chown(sd_dir, 65534, 65534)
+        for item in (config_path, targets_path, token_path):
+            if item is not None and item.exists():
+                os.chown(item, 65534, 65534)
+
     paths: Dict[str, Path] = {"config": config_path, "targets": targets_path}
     if token_path is not None:
         paths["token"] = token_path

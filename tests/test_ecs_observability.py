@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 from pathlib import Path
 from typing import Any, Dict, List
 
+import pytest
 import yaml
 
 from monitoring.prometheus import ecs_file_sd as sd
@@ -140,3 +142,29 @@ def test_grafana_aws_datasource_e_terraform_observabilidade_on_demand() -> None:
     assert 'from_port       = 9090' in obs_tf
     assert 'prevent_destroy = true' in obs_tf
     assert 'ecs_workload[0].id' in obs_tf
+    assert 'user      = "0"' in obs_tf
+
+
+def test_write_prometheus_runtime_files_ajusta_chown_quando_root(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Garante chown para UID 65534 no /sd quando init container executa como root."""
+    chown_calls: List[tuple[Path, int, int]] = []
+    monkeypatch.setattr(os, "geteuid", lambda: 0, raising=False)
+    monkeypatch.setattr(
+        os,
+        "chown",
+        lambda p, uid, gid: chown_calls.append((Path(p), uid, gid)),
+        raising=False,
+    )
+
+    paths = sd.write_prometheus_runtime_files(
+        sd_dir=tmp_path,
+        aws_region="us-east-1",
+        metrics_scrape_token="tok-123",
+    )
+    assert (tmp_path, 65534, 65534) in chown_calls
+    assert (paths["config"], 65534, 65534) in chown_calls
+    assert (paths["targets"], 65534, 65534) in chown_calls
+    assert (paths["token"], 65534, 65534) in chown_calls

@@ -19,7 +19,7 @@ RUN uv venv /opt/venv && \
       pyyaml
 
 COPY ecs_file_sd.py /app/ecs_file_sd.py
-RUN chown -R 65534:65534 /app
+RUN mkdir -p /sd && chown -R 65534:65534 /app /sd
 
 ENV PATH="/opt/venv/bin:$PATH"
 
